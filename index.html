@@ -998,6 +998,10 @@ function TripForm({trip,onSave,onCancel}){
           <Fld label="Horomètre départ"><input type="number" step="0.1" value={f.engineStart} onChange={e=>set('engineStart',e.target.value)} placeholder="342.5" style={inp}/></Fld>
           <Fld label="Horomètre retour"><input type="number" step="0.1" value={f.engineEnd} onChange={e=>set('engineEnd',e.target.value)} placeholder="345.2" style={inp}/></Fld>
         </div>
+        <Fld label="Gazole consommé (L)">
+          <input aria-label="Gazole consommé (L)" type="number" inputMode="decimal" min="0" step="any"
+            value={f.fuelConsumedLitres??''} onChange={e=>set('fuelConsumedLitres',e.target.value)} style={inp}/>
+        </Fld>
         {dur&&<div style={{background:'#D6F5EA',color:'#0A5C3E',borderRadius:8,padding:'8px 12px',fontSize:12,fontWeight:600}}>⏱ Durée moteur : {dur} heures</div>}
       </Sec>
       <Sec label="ÉQUIPAGE">
@@ -1188,6 +1192,25 @@ function Mini({icon,label,val}){return<div style={{background:'white',borderRadi
 function Bloc({label,children}){return<div style={{marginBottom:14}}><div style={{fontSize:10,fontWeight:700,color:'#888',letterSpacing:'.1em',marginBottom:6}}>{label}</div><div style={{background:'white',borderRadius:10,padding:'12px 14px',border:'1px solid #E8E8E8'}}>{children}</div></div>;}
 
 // ── Expenses ──────────────────────────────────────────────────────────────────
+const formatLitres=value=>new Intl.NumberFormat('fr-FR',{maximumFractionDigits:2}).format(value)+' L';
+const readLitres=value=>{
+  const raw=String(value??'').trim();
+  const litres=Number(raw.replace(',','.'));
+  return raw&&Number.isFinite(litres)&&litres>=0?litres:null;
+};
+const purchasedLitres=expense=>{
+  const recorded=readLitres(expense.fuelLitres);
+  if(recorded!==null)return recorded;
+  const matches=[...(expense.description||'').matchAll(/(\d+(?:[.,]\d+)?)\s*(?:litres?|l)\b(?!\s*\/)/gi)];
+  return matches.length?matches.reduce((sum,match)=>sum+readLitres(match[1]),0):null;
+};
+const litreTotal=values=>{
+  const recorded=values.filter(value=>value!==null);
+  if(!recorded.length)return 'Non renseigné';
+  const total=formatLitres(recorded.reduce((sum,value)=>sum+value,0));
+  return recorded.length<values.length?total+' (partiel)':total;
+};
+
 function ExpensesTab({expenses,upsertExpense,deleteExpense,view,setView,editItem,setEditItem,totalExp,boatCode,versements=[],upsertVersement,deleteVersement}){
   const[selectedYear,setSelectedYear]=useState(new Date().getFullYear());
   const[showVForm,setShowVForm]=useState(false);
@@ -1302,11 +1325,12 @@ function ExpensesTab({expenses,upsertExpense,deleteExpense,view,setView,editItem
                 <span aria-hidden="true" style={{fontSize:18,flexShrink:0}}>{cat.icon}</span>
                 <span style={{flex:1,minWidth:0}}>
                   <span style={{display:'block',fontSize:15,fontWeight:700}}>{cat.label}</span>
-                  <span style={{display:'block',fontSize:12,color:'#526271'}}>{cat.entries.length} dépense{cat.entries.length>1?'s':''}</span>
+                  <span style={{display:'block',fontSize:12,color:'#526271'}}>{cat.entries.length} dépense{cat.entries.length>1?'s':''}{cat.id==='fuel'&&` · ${litreTotal(cat.entries.map(purchasedLitres))}`}</span>
                 </span>
                 <span style={{fontSize:14,fontWeight:700,textAlign:'right',overflowWrap:'anywhere'}}>{cat.total.toFixed(2)} €</span>
               </summary>
               {cat.entries.map((exp,i,arr)=>{
+                const litres=cat.id==='fuel'?purchasedLitres(exp):null;
                 const who=exp.paidBy==='stephane'?'Stéphane':exp.paidBy==='olivier'?'Olivier':exp.paidBy==='lubin'?'Lubin':'Commun';
                 const isPartial=exp.paymentMode==='acompte'||exp.paymentMode==='pourcentage';
                 const reste=isPartial&&exp.totalAmount?(parseFloat(exp.totalAmount)-parseFloat(exp.amount)).toFixed(2):null;
@@ -1322,7 +1346,7 @@ function ExpensesTab({expenses,upsertExpense,deleteExpense,view,setView,editItem
                         {exp.invoiceUrl&&<a href={exp.invoiceUrl} target="_blank" rel="noopener noreferrer" style={{fontSize:11,color:'#1565C0',display:'inline-block',marginTop:3,textDecoration:'none',fontWeight:600}}>📎 Facture →</a>}
                       </div>
                       <div style={{display:'flex',flexDirection:'column',alignItems:'flex-end',gap:6,flexShrink:0}}>
-                        <div style={{fontSize:15,fontWeight:700}}>{parseFloat(exp.amount).toFixed(2)}€</div>
+                        <div style={{fontSize:15,fontWeight:700}}>{parseFloat(exp.amount).toFixed(2)}€{litres!==null&&<div style={{fontSize:12,fontWeight:500,color:'#526271',textAlign:'right'}}>{formatLitres(litres)}</div>}</div>
                         <div style={{display:'flex',gap:6}}>
                           <button onClick={()=>{setEditItem(exp);setView('form');}} style={{background:'#EBF0FF',border:'none',borderRadius:6,padding:'4px 8px',cursor:'pointer',fontSize:12,color:'#1A3A8F'}}>✏️</button>
                           <button onClick={()=>deleteExpense(exp.id)} style={{background:'#FFEBEE',border:'none',borderRadius:6,padding:'4px 8px',cursor:'pointer',fontSize:12,color:'#C62828'}}>✕</button>
@@ -1460,6 +1484,10 @@ function ExpenseForm({expense,onSave,onCancel,boatCode}){
           </div>
         )}
         <Fld label="Date"><input type="date" value={f.date} onChange={e=>set('date',e.target.value)} style={inp}/></Fld>
+        {f.category==='fuel'&&<Fld label="Gazole acheté (L)">
+          <input aria-label="Gazole acheté (L)" type="number" inputMode="decimal" min="0" step="any"
+            value={f.fuelLitres??purchasedLitres(f)??''} onChange={e=>set('fuelLitres',e.target.value)} style={inp}/>
+        </Fld>}
         <Fld label="Description"><input type="text" value={f.description} onChange={e=>set('description',e.target.value)} placeholder="Plein de gazole, vidange 300h…" style={inp}/></Fld>
       </Sec>
 
@@ -1872,10 +1900,12 @@ function BilanTab({trips,expenses,totalHours}){
   const years=[...new Set([...trips,...expenses].map(x=>new Date(x.date).getFullYear()))].sort((a,b)=>b-a);
   const yTrips=trips.filter(t=>new Date(t.date).getFullYear()===selectedYear);
   const yHours=yTrips.reduce((s,t)=>{const h=(parseFloat(t.engineEnd)||0)-(parseFloat(t.engineStart)||0);return s+(h>0?h:0);},0);
-  const yFuel=expenses.filter(e=>e.category==='fuel'&&new Date(e.date).getFullYear()===selectedYear).reduce((s,e)=>s+(parseFloat(e.amount)||0),0);
+  const fuelExpenses=expenses.filter(e=>e.category==='fuel'&&new Date(e.date).getFullYear()===selectedYear);
+  const yFuel=fuelExpenses.reduce((s,e)=>s+(parseFloat(e.amount)||0),0);
+  const bought=litreTotal(fuelExpenses.map(purchasedLitres));
+  const consumed=litreTotal(yTrips.map(trip=>readLitres(trip.fuelConsumedLitres)));
   const yExp=expenses.filter(e=>new Date(e.date).getFullYear()===selectedYear).reduce((s,e)=>s+(parseFloat(e.amount)||0),0);
   const costPerH=yHours>0?(yFuel/yHours).toFixed(2):null;
-  const litresPerH=yHours>0?(yFuel/1.85/yHours).toFixed(1):null;
 
   const mStatus=m=>{
     if(m.annuel){
@@ -2051,32 +2081,36 @@ function BilanTab({trips,expenses,totalHours}){
         <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10,marginBottom:16}}>
           {[
             {icon:'⏱️',label:'Heures moteur '+selectedYear,val:Math.round(yHours)+' h',bg:'#E3F2FD',fg:'#1565C0'},
-            {icon:'⛽',label:'Coût carburant '+selectedYear,val:yFuel.toFixed(0)+' €',bg:'#FFF3E0',fg:'#E65100'},
+            {icon:'⛽',label:'Coût carburant '+selectedYear,val:yFuel.toFixed(0)+' €',detail:'Gazole acheté : '+bought,bg:'#FFF3E0',fg:'#E65100'},
             {icon:'💶',label:'Coût / heure moteur',val:costPerH?costPerH+' €/h':'N/A',bg:'#E8F5E9',fg:'#2E7D32'},
-            {icon:'🔥',label:'Conso estimée',val:litresPerH?'~'+litresPerH+' L/h':'N/A',bg:'#FFEBEE',fg:'#C62828'},
+            {icon:'🔥',label:'Gazole consommé',val:consumed,bg:'#FFEBEE',fg:'#C62828'},
           ].map((s,i)=>(
             <div key={i} style={{background:s.bg,borderRadius:12,padding:'12px 14px'}}>
               <div style={{fontSize:20,marginBottom:4}}>{s.icon}</div>
               <div style={{fontSize:10,color:s.fg,marginBottom:2}}>{s.label.toUpperCase()}</div>
               <div style={{fontSize:20,fontWeight:700,color:s.fg}}>{s.val}</div>
+              {s.detail&&<div style={{fontSize:12,color:s.fg}}>{s.detail}</div>}
             </div>
           ))}
         </div>
         <div style={{fontSize:11,fontWeight:700,color:'#666',letterSpacing:'.1em',marginBottom:8}}>PLEINS {selectedYear}</div>
-        {expenses.filter(e=>e.category==='fuel'&&new Date(e.date).getFullYear()===selectedYear).length===0?(
+        {fuelExpenses.length===0?(
           <div style={{textAlign:'center',padding:30,color:'#888'}}><div style={{fontSize:32,marginBottom:8}}>⛽</div><div style={{fontSize:13}}>Aucun plein en {selectedYear}</div></div>
         ):(
           <div style={{background:'white',borderRadius:12,border:'1px solid #E8E8E8',overflow:'hidden'}}>
-            {expenses.filter(e=>e.category==='fuel'&&new Date(e.date).getFullYear()===selectedYear).sort((a,b)=>new Date(b.date)-new Date(a.date)).map((e,i,arr)=>(
+            {[...fuelExpenses].sort((a,b)=>new Date(b.date)-new Date(a.date)).map((e,i,arr)=>{const litres=purchasedLitres(e);return(
               <div key={e.id} style={{display:'flex',alignItems:'center',gap:12,padding:'11px 14px',borderBottom:i<arr.length-1?'1px solid #F5F5F5':'none'}}>
                 <span style={{fontSize:20}}>⛽</span>
                 <div style={{flex:1}}>
                   <div style={{fontSize:12,fontWeight:600}}>{e.description||'Carburant'}</div>
                   <div style={{fontSize:11,color:'#888'}}>{new Date(e.date).toLocaleDateString('fr-FR',{day:'numeric',month:'short'})}</div>
                 </div>
-                <div style={{fontSize:14,fontWeight:700,color:'#E65100'}}>{parseFloat(e.amount).toFixed(2)}€</div>
+                <div style={{fontSize:14,fontWeight:700,color:'#E65100',textAlign:'right'}}>
+                  {parseFloat(e.amount).toFixed(2)}€
+                  <div style={{fontSize:12,fontWeight:500,color:'#526271'}}>{litres===null?'Litrage non renseigné':formatLitres(litres)}</div>
+                </div>
               </div>
-            ))}
+            );})}
             <div style={{display:'flex',justifyContent:'space-between',padding:'11px 14px',background:'#FFF3E0',fontWeight:700,fontSize:13}}>
               <span>Total carburant {selectedYear}</span>
               <span style={{color:'#E65100'}}>{yFuel.toFixed(2)} €</span>
@@ -2084,7 +2118,7 @@ function BilanTab({trips,expenses,totalHours}){
           </div>
         )}
         <div style={{marginTop:10,background:'#F0F4FF',borderRadius:10,padding:'10px 14px',fontSize:11,color:'#555',lineHeight:1.6}}>
-          💡 Conso estimée sur base de 1,85 €/L. Pour un suivi précis, notez la quantité en litres dans la description du plein.
+          Les volumes achetés viennent des pleins et les volumes consommés des sorties. Un total partiel indique que des litrages restent à renseigner.
         </div>
       </>}
 
