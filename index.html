@@ -513,8 +513,13 @@ function SharedNotes({boatCode}){
   const[notes,setNotes]=useState([]);
   const[text,setText]=useState('');
   const[photo,setPhoto]=useState(null);
-  const[author,setAuthor]=useState(()=>localStorage.getItem('leader805_author')||'');
-  const[showAuthor,setShowAuthor]=useState(false);
+  const authors=['Stéphane','Olivier','Lubin','Claire Lise'];
+  const[author,setAuthor]=useState(()=>{
+    const saved=localStorage.getItem('leader805_author');
+    return authors.includes(saved)?saved:saved==='Claire-Lise'?'Claire Lise':'';
+  });
+  const[editError,setEditError]=useState('');
+  const[savingEdit,setSavingEdit]=useState(false);
   const[loading,setLoading]=useState(true);
   const[editingId,setEditingId]=useState(null);
   const[editText,setEditText]=useState('');
@@ -540,7 +545,7 @@ function SharedNotes({boatCode}){
     return()=>ch.unsubscribe();
   },[boatCode]);
 
-  const saveAuthor=name=>{localStorage.setItem('leader805_author',name);setAuthor(name);setShowAuthor(false);};
+  const saveAuthor=name=>{localStorage.setItem('leader805_author',name);setAuthor(name);};
 
   const handlePhoto=async file=>{
     if(!file)return;
@@ -552,7 +557,7 @@ function SharedNotes({boatCode}){
 
   const postNote=async()=>{
     if(!text.trim()&&!photo)return;
-    if(!author){setShowAuthor(true);return;}
+    if(!author)return;
     try{
       await db.from('notes').insert({id:uid(),boat_code:boatCode,author,text:text.trim(),photo:photo||null,created_at:new Date().toISOString()});
       setText('');setPhoto(null);
@@ -565,15 +570,25 @@ function SharedNotes({boatCode}){
     setNotes(p=>p.filter(n=>n.id!==id));
   };
 
-  const startEdit=(n)=>{setEditingId(n.id);setEditText(n.text);};
+  const cancelEdit=()=>{setEditingId(null);setEditText('');setEditError('');};
+  const startEdit=n=>{setEditingId(n.id);setEditText(n.text||'');setEditError('');};
 
-  const saveEdit=async id=>{
-    if(!editText.trim())return;
+  const saveEdit=async note=>{
+    const updatedText=editText.trim();
+    if(savingEdit||(!updatedText&&!note.photo))return;
+    setSavingEdit(true);
+    setEditError('');
     try{
-      await db.from('notes').update({text:editText.trim()}).eq('id',id);
-      setNotes(p=>p.map(n=>n.id===id?{...n,text:editText.trim()}:n));
-    }catch{}
-    setEditingId(null);setEditText('');
+      const {data,error}=await db.from('notes').update({text:updatedText})
+        .eq('id',note.id).eq('boat_code',boatCode).select('id,text').single();
+      if(error)throw error;
+      setNotes(previous=>previous.map(n=>n.id===data.id?{...n,text:data.text}:n));
+      cancelEdit();
+    }catch{
+      setEditError('Modification impossible. Réessaie.');
+    }finally{
+      setSavingEdit(false);
+    }
   };
 
   const timeAgo=d=>{
@@ -585,27 +600,12 @@ function SharedNotes({boatCode}){
     return days===1?'hier':days+'j';
   };
 
-  const COLORS={'Stéphane':'#0B2845','Olivier':'#1565C0','Lubin':'#2E7D32','Aurélie':'#AD1457','Claire-Lise':'#6A1B9A','Maman':'#E65100'};
+  const COLORS={'Stéphane':'#0B2845','Olivier':'#1565C0','Lubin':'#2E7D32','Aurélie':'#AD1457','Claire-Lise':'#6A1B9A','Claire Lise':'#6A1B9A','Maman':'#E65100'};
   const authorColor=a=>COLORS[a]||'#555';
-  const canSend=text.trim()||photo;
-
-  if(showAuthor)return(
-    <div style={{background:'white',borderRadius:12,padding:14,marginBottom:14,border:'1px solid #E8E8E8'}}>
-      <div style={{fontSize:13,fontWeight:600,marginBottom:12}}>Qui êtes-vous ?</div>
-      <div style={{display:'flex',flexWrap:'wrap',gap:8}}>
-        {['Stéphane','Olivier','Lubin','Aurélie','Claire-Lise','Maman'].map(n=>(
-          <button key={n} onClick={()=>saveAuthor(n)} style={{padding:'8px 14px',borderRadius:20,border:'1.5px solid #D0D0D0',background:'white',cursor:'pointer',fontSize:12,fontWeight:600,fontFamily:'inherit',color:'#333'}}>{n}</button>
-        ))}
-      </div>
-    </div>
-  );
+  const canSend=Boolean(author&&(text.trim()||photo));
 
   return(
     <div style={{background:'white',borderRadius:12,marginBottom:14,border:'1px solid #E8E8E8',overflow:'hidden'}}>
-      {author&&<div style={{padding:'10px 14px 8px',display:'flex',justifyContent:'flex-end',alignItems:'center',borderBottom:'1px solid #F5F5F5'}}>
-        <button onClick={()=>setShowAuthor(true)} style={{fontSize:10,color:'#888',background:'none',border:'none',cursor:'pointer',fontFamily:'inherit'}}>{author} ▾</button>
-      </div>}
-
       {/* Notes list */}
       {loading?(
         <div style={{padding:'12px 14px',fontSize:12,color:'#AAA'}}>Chargement…</div>
@@ -627,21 +627,36 @@ function SharedNotes({boatCode}){
                       <span style={{fontSize:11,fontWeight:700,color:authorColor(n.author)}}>{n.author}</span>
                       <span style={{fontSize:10,color:'#CCC'}}>{timeAgo(n.created_at)}</span>
                     </div>
-                    {/* Actions */}
-                    {n.author===author&&(
-                      <div style={{display:'flex',gap:6}}>
-                        <button onClick={()=>startEdit(n)} style={{background:'none',border:'none',cursor:'pointer',fontSize:12,color:'#CCC',padding:0,fontFamily:'inherit'}}>✏️</button>
-                        <button onClick={()=>deleteNote(n.id)} style={{background:'none',border:'none',cursor:'pointer',fontSize:12,color:'#DDD',padding:0,fontFamily:'inherit'}}>✕</button>
-                      </div>
-                    )}
+                    <div style={{display:'flex',gap:4,alignItems:'center'}}>
+                      <button type="button" aria-label="Modifier la note" title="Modifier la note"
+                        disabled={savingEdit} onClick={()=>startEdit(n)}
+                        style={{width:32,height:32,display:'grid',placeItems:'center',background:'none',border:'none',borderRadius:8,cursor:'pointer',color:'#52687B'}}>
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                          strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M13.5 6.5l4 4M4 20l5.5-1.5L20 8a2.8 2.8 0 0 0-4-4L5.5 14.5 4 20Z"/>
+                        </svg>
+                      </button>
+                      {author&&(n.author===author||(author==='Claire Lise'&&n.author==='Claire-Lise'))&&(
+                        <button onClick={()=>deleteNote(n.id)} disabled={savingEdit} aria-label="Supprimer la note"
+                          style={{background:'none',border:'none',cursor:'pointer',fontSize:12,color:'#DDD',padding:0,fontFamily:'inherit'}}>✕</button>
+                      )}
+                    </div>
                   </div>
                   {/* Content or edit */}
                   {editingId===n.id?(
-                    <div style={{display:'flex',gap:6,marginTop:4}}>
-                      <input value={editText} onChange={e=>setEditText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')saveEdit(n.id);if(e.key==='Escape'){setEditingId(null);setEditText('');}}}
-                        autoFocus style={{...inp,flex:1,padding:'6px 10px',fontSize:12}}/>
-                      <button onClick={()=>saveEdit(n.id)} style={{...btn(),...{padding:'6px 10px',borderRadius:8,fontSize:12}}}>✓</button>
-                      <button onClick={()=>{setEditingId(null);setEditText('');}} style={{...btn('#F0F0F0','#555'),...{padding:'6px 10px',borderRadius:8,fontSize:12}}}>✕</button>
+                    <div>
+                      <div style={{display:'flex',gap:6,marginTop:4}}>
+                        <textarea aria-label="Texte de la note" value={editText} onChange={e=>setEditText(e.target.value)}
+                          onKeyDown={e=>{if(e.key==='Escape'&&!savingEdit)cancelEdit();}}
+                          autoFocus disabled={savingEdit} rows={2}
+                          style={{...inp,flex:1,minWidth:0,padding:'6px 10px',fontSize:16,resize:'vertical'}}/>
+                        <button aria-label="Enregistrer la modification" onClick={()=>saveEdit(n)}
+                          disabled={savingEdit||(!editText.trim()&&!n.photo)}
+                          style={{...btn(),padding:'6px 10px',borderRadius:8,fontSize:12}}>✓</button>
+                        <button aria-label="Annuler la modification" onClick={cancelEdit} disabled={savingEdit}
+                          style={{...btn('#F0F0F0','#555'),padding:'6px 10px',borderRadius:8,fontSize:12}}>✕</button>
+                      </div>
+                      {editError&&<div role="alert" style={{marginTop:4,color:'#A32626',fontSize:12}}>{editError}</div>}
                     </div>
                   ):(
                     <>
@@ -677,10 +692,15 @@ function SharedNotes({boatCode}){
 
       {/* Input area */}
       <div style={{padding:'10px 14px',borderTop:'1px solid #F0F0F0'}}>
+        <select aria-label="Auteur de la nouvelle note" value={author} onChange={e=>saveAuthor(e.target.value)}
+          style={{...inp,width:'auto',fontSize:16,padding:'5px 8px',marginBottom:8,color:'#0B2845'}}>
+          <option value="" disabled>Choisir l’auteur</option>
+          {authors.map(name=><option key={name} value={name}>{name}</option>)}
+        </select>
         <div style={{display:'flex',gap:8,alignItems:'center'}}>
           <input value={text} onChange={e=>setText(e.target.value)}
             onKeyDown={e=>e.key==='Enter'&&!e.shiftKey&&postNote()}
-            placeholder={author?'Votre note…':'Identifiez-vous d\'abord'}
+            placeholder="Votre note…"
             style={{...inp,flex:1,padding:'8px 12px',fontSize:12}}/>
           {/* Photo button */}
           <label style={{cursor:'pointer',flexShrink:0}}>
