@@ -511,6 +511,9 @@ function WeatherCard(){
 // ── Shared Notes ───────────────────────────────────────────────────────────────
 function SharedNotes({boatCode}){
   const[notes,setNotes]=useState([]);
+  const[composing,setComposing]=useState(false);
+  const[posting,setPosting]=useState(false);
+  const[postError,setPostError]=useState('');
   const[text,setText]=useState('');
   const[photo,setPhoto]=useState(null);
   const authors=['Stéphane','Olivier','Lubin','Claire Lise'];
@@ -555,14 +558,29 @@ function SharedNotes({boatCode}){
     setCompressing(false);
   };
 
+  const closeComposer=()=>{
+    setComposing(false);
+    setText('');
+    setPhoto(null);
+    setPostError('');
+  };
+
   const postNote=async()=>{
-    if(!text.trim()&&!photo)return;
-    if(!author)return;
+    if(!canSend)return;
+    setPosting(true);
+    setPostError('');
     try{
-      await db.from('notes').insert({id:uid(),boat_code:boatCode,author,text:text.trim(),photo:photo||null,created_at:new Date().toISOString()});
-      setText('');setPhoto(null);
+      const {error}=await db.from('notes').insert({
+        id:uid(),boat_code:boatCode,author,text:text.trim(),photo:photo||null,created_at:new Date().toISOString()
+      });
+      if(error)throw error;
+      closeComposer();
       loadNotes();
-    }catch{}
+    }catch{
+      setPostError('Envoi impossible. Réessaie.');
+    }finally{
+      setPosting(false);
+    }
   };
 
   const deleteNote=async id=>{
@@ -602,7 +620,7 @@ function SharedNotes({boatCode}){
 
   const COLORS={'Stéphane':'#0B2845','Olivier':'#1565C0','Lubin':'#2E7D32','Aurélie':'#AD1457','Claire-Lise':'#6A1B9A','Claire Lise':'#6A1B9A','Maman':'#E65100'};
   const authorColor=a=>COLORS[a]||'#555';
-  const canSend=Boolean(author&&(text.trim()||photo));
+  const canSend=Boolean(author&&(text.trim()||photo)&&!posting&&!compressing);
 
   return(
     <div style={{background:'white',borderRadius:12,marginBottom:14,border:'1px solid #E8E8E8',overflow:'hidden'}}>
@@ -682,7 +700,17 @@ function SharedNotes({boatCode}){
         </button>
       )}
 
-      {/* Photo preview if selected */}
+      {!composing?(
+        <div style={{display:'flex',justifyContent:'flex-end',padding:'4px 10px',borderTop:'1px solid #F0F0F0'}}>
+          <button type="button" aria-label="Nouvelle note" title="Nouvelle note" onClick={()=>setComposing(true)}
+            style={{width:44,height:44,display:'grid',placeItems:'center',background:'none',border:'none',borderRadius:10,cursor:'pointer',color:'#0B2845'}}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M17 3v6m-3-3h6M8 12h4m-4 4h8"/>
+            </svg>
+          </button>
+        </div>
+      ):<>
       {photo&&(
         <div style={{padding:'6px 14px 0',display:'flex',alignItems:'center',gap:8}}>
           <img src={photo} style={{width:56,height:40,objectFit:'cover',borderRadius:6,border:'1px solid #E0E0E0'}} alt="preview"/>
@@ -692,27 +720,33 @@ function SharedNotes({boatCode}){
 
       {/* Input area */}
       <div style={{padding:'10px 14px',borderTop:'1px solid #F0F0F0'}}>
-        <select aria-label="Auteur de la nouvelle note" value={author} onChange={e=>saveAuthor(e.target.value)}
-          style={{...inp,width:'auto',fontSize:16,padding:'5px 8px',marginBottom:8,color:'#0B2845'}}>
-          <option value="" disabled>Choisir l’auteur</option>
-          {authors.map(name=><option key={name} value={name}>{name}</option>)}
-        </select>
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:8}}>
+          <select aria-label="Auteur de la nouvelle note" value={author} onChange={e=>saveAuthor(e.target.value)}
+            disabled={posting} style={{...inp,width:'auto',fontSize:16,padding:'5px 8px',color:'#0B2845'}}>
+            <option value="" disabled>Choisir l’auteur</option>
+            {authors.map(name=><option key={name} value={name}>{name}</option>)}
+          </select>
+          <button type="button" onClick={closeComposer} disabled={posting||compressing}
+            style={{background:'none',border:'none',color:'#52687B',font:'inherit',fontSize:13,cursor:'pointer'}}>Annuler</button>
+        </div>
         <div style={{display:'flex',gap:8,alignItems:'center'}}>
-          <input value={text} onChange={e=>setText(e.target.value)}
+          <input aria-label="Votre note" value={text} onChange={e=>setText(e.target.value)} disabled={posting}
             onKeyDown={e=>e.key==='Enter'&&!e.shiftKey&&postNote()}
             placeholder="Votre note…"
             style={{...inp,flex:1,padding:'8px 12px',fontSize:12}}/>
           {/* Photo button */}
           <label style={{cursor:'pointer',flexShrink:0}}>
-            <input type="file" accept="image/*" style={{display:'none'}} onChange={e=>handlePhoto(e.target.files[0])} disabled={compressing}/>
+            <input type="file" accept="image/*" style={{display:'none'}} onChange={e=>handlePhoto(e.target.files[0])} disabled={compressing||posting}/>
             <div style={{width:36,height:36,borderRadius:10,background:photo?'#E8F5E9':'#F0F0F0',display:'flex',alignItems:'center',justifyContent:'center',fontSize:18,cursor:'pointer'}}>
               {compressing?'⏳':'📷'}
             </div>
           </label>
           {/* Send */}
-          <button onClick={postNote} disabled={!canSend} style={{...btn(canSend?'#0B2845':'#CCC','white'),...{padding:'8px 14px',borderRadius:10,flexShrink:0,cursor:canSend?'pointer':'default'}}}>→</button>
+          <button aria-label="Publier la note" onClick={postNote} disabled={!canSend} style={{...btn(canSend?'#0B2845':'#CCC','white'),...{padding:'8px 14px',borderRadius:10,flexShrink:0,cursor:canSend?'pointer':'default'}}}>→</button>
         </div>
+        {postError&&<div role="alert" style={{marginTop:4,color:'#A32626',fontSize:12}}>{postError}</div>}
       </div>
+      </>}
 
       {/* Fullscreen photo viewer */}
       {viewingPhoto&&(
