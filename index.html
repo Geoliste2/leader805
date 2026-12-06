@@ -720,7 +720,7 @@ function Dashboard({trips,expenses,totalHours,totalExp,navTo,boatCode,hoursBase}
   const numberFormat=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1});
   const metrics=[
     {label:'Moteur total',value:`${numberFormat.format(totalHours)} h`},
-    {label:`Moteur · ${season.label.toLowerCase()}`,value:`${numberFormat.format(seasonHours)} h`},
+    {label:season.label,value:`${numberFormat.format(seasonHours)} h`},
     {label:`Sorties ${yr}`,value:numberFormat.format(tripsYr)},
     {label:'Dépenses',value:`${numberFormat.format(Math.round(totalExp))} €`},
   ];
