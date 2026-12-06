@@ -25,6 +25,10 @@
     .record-group[open] summary{background:#F3F7FA;border-bottom:1px solid #E8E8E8;border-radius:12px 12px 0 0}
     .record-group-chevron{width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg);flex-shrink:0}
     .record-group[open] .record-group-chevron{transform:rotate(45deg)}
+    .dashboard-metrics{position:relative;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:1fr;gap:8px}
+    .dashboard-metric{display:flex;flex-direction:column;justify-content:center;min-width:0;min-height:77px;padding:10px 12px;border:1px solid rgba(255,255,255,.16);border-radius:11px;background:rgba(255,255,255,.08)}
+    .dashboard-metric-value{font-size:clamp(20px,6vw,26px);font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+    .dashboard-metric-label{margin-top:4px;color:#E0ECF8;font-size:12px;line-height:1.25}
   </style>
 </head>
 <body>
@@ -47,6 +51,13 @@ const db=supabase.createClient(SUPA_URL,SUPA_KEY);
 // ── Constants ───────────────────────────────────────────────────────────────
 const CODE_KEY='leader805_code';
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2);
+
+const TRIP_SEASONS=[
+  {label:'Saison 2027 / 2028',startYear:2027,endYear:2027,showWhenEmpty:true},
+  {label:'Saison 2025 / 2026',startYear:2025,endYear:2026},
+];
+const tripYear=trip=>new Date(trip.date || '').getUTCFullYear();
+const seasonIncludesYear=(season,year)=>season.startYear<=year&&year<=season.endYear;
 
 const CREW=['Stéphane','Aurélie','Louise','Garance','Olivier','Lubin','Claire-Lise','Maman','Autre'];
 
@@ -700,6 +711,19 @@ function Dashboard({trips,expenses,totalHours,totalExp,navTo,boatCode,hoursBase}
   const lastTrip=trips.length?trips[trips.length-1]:null;
   const yr=new Date().getFullYear(),mo=new Date().getMonth();
   const tripsYr=trips.filter(t=>new Date(t.date).getFullYear()===yr).length;
+  const season=TRIP_SEASONS.find(item=>seasonIncludesYear(item,yr))||{label:`Saison ${yr}`,startYear:yr,endYear:yr};
+  const seasonHours=trips.filter(trip=>seasonIncludesYear(season,tripYear(trip))).reduce((total,trip)=>{
+    const start=parseFloat(trip.engineStart);
+    const end=parseFloat(trip.engineEnd);
+    return Number.isFinite(start)&&Number.isFinite(end)?total+Math.max(0,end-start):total;
+  },0);
+  const numberFormat=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1});
+  const metrics=[
+    {label:`Moteur · ${season.label.toLowerCase()}`,value:`${numberFormat.format(seasonHours)} h`},
+    {label:'Moteur total',value:`${numberFormat.format(totalHours)} h`},
+    {label:`Sorties ${yr}`,value:numberFormat.format(tripsYr)},
+    {label:'Dépenses',value:`${numberFormat.format(Math.round(totalExp))} €`},
+  ];
   const expMo=expenses.filter(e=>new Date(e.date).getMonth()===mo).reduce((s,e)=>s+(parseFloat(e.amount)||0),0);
 
   // Alertes maintenance — même logique que BilanTab
@@ -737,12 +761,13 @@ function Dashboard({trips,expenses,totalHours,totalExp,navTo,boatCode,hoursBase}
       <div style={{background:'linear-gradient(135deg,#0B2845,#1A4A7A)',borderRadius:16,padding:'18px',marginBottom:14,color:'white',position:'relative',overflow:'hidden'}}>
         <div style={{position:'absolute',right:-10,top:-10,fontSize:80,opacity:.07}}>⚓</div>
         <div style={{fontSize:10,opacity:.7,letterSpacing:'.1em',marginBottom:10}}>CÔTE BLEUE · MÉDITERRANÉE</div>
-        <div style={{display:'flex',gap:20}}>
-          <div><div style={{fontSize:24,fontWeight:700}}>{totalHours}h</div><div style={{fontSize:10,opacity:.7}}>Moteur total</div></div>
-          <div style={{width:1,background:'rgba(255,255,255,.2)'}}/>
-          <div><div style={{fontSize:24,fontWeight:700}}>{tripsYr}</div><div style={{fontSize:10,opacity:.7}}>Sorties {yr}</div></div>
-          <div style={{width:1,background:'rgba(255,255,255,.2)'}}/>
-          <div><div style={{fontSize:24,fontWeight:700}}>{totalExp.toFixed(0)}€</div><div style={{fontSize:10,opacity:.7}}>Dépenses</div></div>
+        <div className="dashboard-metrics">
+          {metrics.map(({label,value})=>(
+            <div className="dashboard-metric" key={label}>
+              <div className="dashboard-metric-value">{value}</div>
+              <div className="dashboard-metric-label">{label}</div>
+            </div>
+          ))}
         </div>
         <div style={{marginTop:10,fontSize:10,opacity:.6,display:'flex',alignItems:'center',gap:6}}>
           <span style={{width:6,height:6,borderRadius:3,background:'#4CAF50',display:'inline-block'}}/>
@@ -818,14 +843,11 @@ function LogbookTab({trips,upsertTrip,deleteTrip,view,setView,editItem,setEditIt
   if(view==='form')return<TripForm trip={editItem} onSave={async t=>{await upsertTrip({...t,id:t.id||uid()});setView('list');setEditItem(null);}} onCancel={()=>{setView('list');setEditItem(null);}}/>;
   if(view==='detail')return<TripDetail trip={editItem} onBack={()=>{setView('list');setEditItem(null);}} onEdit={()=>setView('form')} onDelete={async()=>{await deleteTrip(editItem.id);setView('list');setEditItem(null);}}/>;
 
-  const seasons=[
-    {label:'Saison 2027 / 2028',startYear:2027,endYear:2027,trips:[],showWhenEmpty:true},
-    {label:'Saison 2025 / 2026',startYear:2025,endYear:2026,trips:[]},
-  ];
+  const seasons=TRIP_SEASONS.map(season=>({...season,trips:[]}));
   const otherTrips=[];
   for(const trip of [...trips].reverse()){
-    const year=new Date(trip.date || '').getUTCFullYear();
-    const season=seasons.find(({startYear,endYear})=>startYear<=year&&year<=endYear);
+    const year=tripYear(trip);
+    const season=seasons.find(item=>seasonIncludesYear(item,year));
     const group=season?.trips||otherTrips;
     group.push(trip);
   }
