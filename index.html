@@ -602,11 +602,9 @@ function SharedNotes({boatCode}){
 
   return(
     <div style={{background:'white',borderRadius:12,marginBottom:14,border:'1px solid #E8E8E8',overflow:'hidden'}}>
-      {/* Header */}
-      <div style={{padding:'10px 14px 8px',display:'flex',justifyContent:'space-between',alignItems:'center',borderBottom:'1px solid #F5F5F5'}}>
-        <div style={{fontSize:11,fontWeight:700,color:'#666',letterSpacing:'.1em'}}>📝 NOTES DE L'ÉQUIPAGE</div>
-        {author&&<button onClick={()=>setShowAuthor(true)} style={{fontSize:10,color:'#888',background:'none',border:'none',cursor:'pointer',fontFamily:'inherit'}}>{author} ▾</button>}
-      </div>
+      {author&&<div style={{padding:'10px 14px 8px',display:'flex',justifyContent:'flex-end',alignItems:'center',borderBottom:'1px solid #F5F5F5'}}>
+        <button onClick={()=>setShowAuthor(true)} style={{fontSize:10,color:'#888',background:'none',border:'none',cursor:'pointer',fontFamily:'inherit'}}>{author} ▾</button>
+      </div>}
 
       {/* Notes list */}
       {loading?(
@@ -778,7 +776,7 @@ function Dashboard({trips,expenses,totalHours,totalExp,navTo,boatCode,hoursBase}
       <div style={{fontSize:'0.9375rem',fontWeight:800,color:'#0B2845',letterSpacing:'.04em',marginBottom:8}}>MÉTÉO MARINE</div>
       <WeatherCard/>
 
-      <div style={{fontSize:'0.9375rem',fontWeight:800,color:'#0B2845',letterSpacing:'.04em',marginBottom:8}}>📝 NOTES DE L'ÉQUIPAGE</div>
+      <div style={{fontSize:'0.9375rem',fontWeight:800,color:'#0B2845',letterSpacing:'.04em',marginBottom:8}}>NOTES DE L'ÉQUIPAGE</div>
       <SharedNotes boatCode={boatCode}/>
 
       <div style={{fontSize:'0.9375rem',fontWeight:800,color:'#0B2845',letterSpacing:'.04em',marginBottom:8}}>DERNIÈRE SORTIE</div>
