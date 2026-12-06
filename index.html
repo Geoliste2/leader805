@@ -819,7 +819,7 @@ function LogbookTab({trips,upsertTrip,deleteTrip,view,setView,editItem,setEditIt
   if(view==='detail')return<TripDetail trip={editItem} onBack={()=>{setView('list');setEditItem(null);}} onEdit={()=>setView('form')} onDelete={async()=>{await deleteTrip(editItem.id);setView('list');setEditItem(null);}}/>;
 
   const seasons=[
-    {label:'Saison 2026 / 2027',startYear:2027,endYear:2027,trips:[],showWhenEmpty:true},
+    {label:'Saison 2027 / 2028',startYear:2027,endYear:2027,trips:[],showWhenEmpty:true},
     {label:'Saison 2025 / 2026',startYear:2025,endYear:2026,trips:[]},
   ];
   const otherTrips=[];
