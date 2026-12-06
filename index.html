@@ -18,13 +18,20 @@
     input,select,textarea,button{font-family:inherit}
     ::-webkit-scrollbar{display:none}
     .scroll{overflow-y:auto;-webkit-overflow-scrolling:touch}
+    .expense-group{background:white;border:1px solid #E8E8E8;border-radius:12px}
+    .expense-group summary{display:flex;align-items:center;gap:12px;padding:12px 14px;min-height:48px;color:#0B2845;cursor:pointer;list-style:none;border-radius:12px}
+    .expense-group summary::-webkit-details-marker{display:none}
+    .expense-group summary:focus-visible{outline:2px solid #1565C0;outline-offset:2px}
+    .expense-group[open] summary{background:#F3F7FA;border-bottom:1px solid #E8E8E8;border-radius:12px 12px 0 0}
+    .expense-chevron{width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg);flex-shrink:0}
+    .expense-group[open] .expense-chevron{transform:rotate(45deg)}
   </style>
 </head>
 <body>
 <div id="root"></div>
 <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
 <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone@7.28.5/babel.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -1104,7 +1111,14 @@ function ExpensesTab({expenses,upsertExpense,deleteExpense,view,setView,editItem
 
   const years=[...new Set(expenses.map(e=>new Date(e.date).getFullYear()))].sort((a,b)=>b-a);
   const filtered=expenses.filter(e=>new Date(e.date).getFullYear()===selectedYear);
-  const byCat=CATS.map(c=>({...c,total:filtered.filter(e=>e.category===c.id).reduce((s,e)=>s+(parseFloat(e.amount)||0),0)})).filter(c=>c.total>0);
+  const groups=new Map(CATS.map(cat=>[cat.id,{...cat,entries:[],total:0}]));
+  for(const expense of [...filtered].sort((a,b)=>new Date(b.date)-new Date(a.date))){
+    const group=groups.get(expense.category)||groups.get('other');
+    group.entries.push(expense);
+    group.total+=parseFloat(expense.amount)||0;
+  }
+  const expenseGroups=[...groups.values()].filter(group=>group.entries.length>0);
+  const byCat=expenseGroups.filter(group=>group.total>0);
 
   // Soldes avec versements
   const paid={stephane:0,olivier:0,lubin:0,commun:0};
@@ -1144,7 +1158,7 @@ function ExpensesTab({expenses,upsertExpense,deleteExpense,view,setView,editItem
                 <div style={{fontSize:10,opacity:.6,marginBottom:3}}>{LABEL[m].toUpperCase()}</div>
                 <div style={{fontSize:20,fontWeight:700}}>{effectif[m].toFixed(2)}€</div>
                 <div style={{fontSize:9,opacity:.45,marginTop:2}}>
-                  payé {paid[m].toFixed(0)}€{tOut[m]>0?' + versé '+tOut[m].toFixed(0)+'€':''}{tIn[m]>0?' − reçu '+tIn[m].toFixed(0)+'€':''}'} 
+                  payé {paid[m].toFixed(0)}€{tOut[m]>0?' + versé '+tOut[m].toFixed(0)+'€':''}{tIn[m]>0?' − reçu '+tIn[m].toFixed(0)+'€':''}
                 </div>
               </div>
             ))}
@@ -1196,34 +1210,46 @@ function ExpensesTab({expenses,upsertExpense,deleteExpense,view,setView,editItem
       {!filtered.length?(
         <div style={{textAlign:'center',padding:40,color:'#888'}}><div style={{fontSize:40,marginBottom:8}}>💶</div><div style={{fontSize:13}}>Aucune dépense en {selectedYear}</div></div>
       ):(
-        <div style={{background:'white',borderRadius:12,border:'1px solid #E8E8E8',overflow:'hidden'}}>
-          {[...filtered].sort((a,b)=>new Date(b.date)-new Date(a.date)).map((exp,i,arr)=>{
-            const cat=CATS.find(c=>c.id===exp.category)||CATS[5];
-            const who=exp.paidBy==='stephane'?'Stéphane':exp.paidBy==='olivier'?'Olivier':exp.paidBy==='lubin'?'Lubin':'Commun';
-            const isPartial=exp.paymentMode==='acompte'||exp.paymentMode==='pourcentage';
-            const reste=isPartial&&exp.totalAmount?(parseFloat(exp.totalAmount)-parseFloat(exp.amount)).toFixed(2):null;
-            return(
-              <div key={exp.id} style={{padding:'12px 14px',borderBottom:i<arr.length-1?'1px solid #F5F5F5':'none'}}>
-                <div style={{display:'flex',alignItems:'flex-start',gap:12}}>
-                  <span style={{fontSize:22,flexShrink:0,marginTop:2}}>{cat.icon}</span>
-                  <div style={{flex:1,minWidth:0}}>
-                    <div style={{fontSize:13,fontWeight:600,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{exp.description||cat.label}</div>
-                    <div style={{fontSize:11,color:'#888',marginTop:1}}>{new Date(exp.date).toLocaleDateString('fr-FR',{day:'numeric',month:'short'})} · {who}</div>
-                    {exp.paymentMode==='acompte'&&exp.totalAmount&&<div style={{fontSize:11,marginTop:3,color:'#E65100',fontWeight:600}}>Acompte {parseFloat(exp.amount).toFixed(0)}€ / {parseFloat(exp.totalAmount).toFixed(0)}€ — Reste : {reste}€</div>}
-                    {exp.paymentMode==='pourcentage'&&exp.totalAmount&&<div style={{fontSize:11,marginTop:3,color:'#E65100',fontWeight:600}}>{exp.paymentPercent}% réglé ({parseFloat(exp.amount).toFixed(0)}€) — Reste : {reste}€</div>}
-                    {exp.invoiceUrl&&<a href={exp.invoiceUrl} target="_blank" rel="noopener noreferrer" style={{fontSize:11,color:'#1565C0',display:'inline-block',marginTop:3,textDecoration:'none',fontWeight:600}}>📎 Facture →</a>}
-                  </div>
-                  <div style={{display:'flex',flexDirection:'column',alignItems:'flex-end',gap:6,flexShrink:0}}>
-                    <div style={{fontSize:15,fontWeight:700}}>{parseFloat(exp.amount).toFixed(2)}€</div>
-                    <div style={{display:'flex',gap:6}}>
-                      <button onClick={()=>{setEditItem(exp);setView('form');}} style={{background:'#EBF0FF',border:'none',borderRadius:6,padding:'4px 8px',cursor:'pointer',fontSize:12,color:'#1A3A8F'}}>✏️</button>
-                      <button onClick={()=>deleteExpense(exp.id)} style={{background:'#FFEBEE',border:'none',borderRadius:6,padding:'4px 8px',cursor:'pointer',fontSize:12,color:'#C62828'}}>✕</button>
+        <div key={selectedYear} style={{display:'grid',gap:8}}>
+          {expenseGroups.map(cat=>(
+            <details className="expense-group" key={cat.id}>
+              <summary>
+                <span className="expense-chevron" aria-hidden="true"/>
+                <span aria-hidden="true" style={{fontSize:18,flexShrink:0}}>{cat.icon}</span>
+                <span style={{flex:1,minWidth:0}}>
+                  <span style={{display:'block',fontSize:15,fontWeight:700}}>{cat.label}</span>
+                  <span style={{display:'block',fontSize:12,color:'#526271'}}>{cat.entries.length} dépense{cat.entries.length>1?'s':''}</span>
+                </span>
+                <span style={{fontSize:14,fontWeight:700,textAlign:'right',overflowWrap:'anywhere'}}>{cat.total.toFixed(2)} €</span>
+              </summary>
+              {cat.entries.map((exp,i,arr)=>{
+                const who=exp.paidBy==='stephane'?'Stéphane':exp.paidBy==='olivier'?'Olivier':exp.paidBy==='lubin'?'Lubin':'Commun';
+                const isPartial=exp.paymentMode==='acompte'||exp.paymentMode==='pourcentage';
+                const reste=isPartial&&exp.totalAmount?(parseFloat(exp.totalAmount)-parseFloat(exp.amount)).toFixed(2):null;
+                return(
+                  <div key={exp.id} style={{padding:'12px 14px',borderBottom:i<arr.length-1?'1px solid #F5F5F5':'none'}}>
+                    <div style={{display:'flex',alignItems:'flex-start',gap:12}}>
+                      <span style={{fontSize:22,flexShrink:0,marginTop:2}}>{cat.icon}</span>
+                      <div style={{flex:1,minWidth:0}}>
+                        <div style={{fontSize:13,fontWeight:600,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{exp.description||cat.label}</div>
+                        <div style={{fontSize:11,color:'#888',marginTop:1}}>{new Date(exp.date).toLocaleDateString('fr-FR',{day:'numeric',month:'short'})} · {who}</div>
+                        {exp.paymentMode==='acompte'&&exp.totalAmount&&<div style={{fontSize:11,marginTop:3,color:'#E65100',fontWeight:600}}>Acompte {parseFloat(exp.amount).toFixed(0)}€ / {parseFloat(exp.totalAmount).toFixed(0)}€ — Reste : {reste}€</div>}
+                        {exp.paymentMode==='pourcentage'&&exp.totalAmount&&<div style={{fontSize:11,marginTop:3,color:'#E65100',fontWeight:600}}>{exp.paymentPercent}% réglé ({parseFloat(exp.amount).toFixed(0)}€) — Reste : {reste}€</div>}
+                        {exp.invoiceUrl&&<a href={exp.invoiceUrl} target="_blank" rel="noopener noreferrer" style={{fontSize:11,color:'#1565C0',display:'inline-block',marginTop:3,textDecoration:'none',fontWeight:600}}>📎 Facture →</a>}
+                      </div>
+                      <div style={{display:'flex',flexDirection:'column',alignItems:'flex-end',gap:6,flexShrink:0}}>
+                        <div style={{fontSize:15,fontWeight:700}}>{parseFloat(exp.amount).toFixed(2)}€</div>
+                        <div style={{display:'flex',gap:6}}>
+                          <button onClick={()=>{setEditItem(exp);setView('form');}} style={{background:'#EBF0FF',border:'none',borderRadius:6,padding:'4px 8px',cursor:'pointer',fontSize:12,color:'#1A3A8F'}}>✏️</button>
+                          <button onClick={()=>deleteExpense(exp.id)} style={{background:'#FFEBEE',border:'none',borderRadius:6,padding:'4px 8px',cursor:'pointer',fontSize:12,color:'#C62828'}}>✕</button>
+                        </div>
+                      </div>
                     </div>
                   </div>
-                </div>
-              </div>
-            );
-          })}
+                );
+              })}
+            </details>
+          ))}
         </div>
       )}
     </div>
