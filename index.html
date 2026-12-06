@@ -1935,7 +1935,7 @@ function EmergencyTab(){
 // ── Shared ─────────────────────────────────────────────────────────────────────
 // ── Bilan ─────────────────────────────────────────────────────────────────────
 function BilanTab({trips,expenses,totalHours}){
-  const[sub,setSub]=useState('entretien');
+  const[sub,setSub]=useState('bilan');
   const[maintenance,setMaintenance]=useState(()=>{
     try{return JSON.parse(localStorage.getItem(MAINTENANCE_KEY))||DEFAULT_MAINTENANCE;}
     catch{return DEFAULT_MAINTENANCE;}
@@ -1944,7 +1944,8 @@ function BilanTab({trips,expenses,totalHours}){
   const[editingBase,setEditingBase]=useState(false);
   const[baseInput,setBaseInput]=useState(hoursBase.toString());
   const[editing,setEditing]=useState(null);
-  const[selectedYear,setSelectedYear]=useState(new Date().getFullYear());
+  const[openSeason,setOpenSeason]=useState(null);
+  const[showMaintenance,setShowMaintenance]=useState(false);
 
   const saveMaintenance=list=>{setMaintenance(list);localStorage.setItem(MAINTENANCE_KEY,JSON.stringify(list));};
   const saveBase=()=>{
@@ -1967,14 +1968,20 @@ function BilanTab({trips,expenses,totalHours}){
     saveMaintenance(maintenance.map(m=>m.id===id?{...m,lastH:Math.round(totalHours*10)/10,lastDate:today}:m));
   };
 
-  const years=[...new Set([...trips,...expenses].map(x=>new Date(x.date).getFullYear()))].sort((a,b)=>b-a);
-  const yTrips=trips.filter(t=>new Date(t.date).getFullYear()===selectedYear);
+  const otherYears=[...new Set([...trips,...expenses].map(tripYear))]
+    .filter(year=>Number.isFinite(year)&&!TRIP_SEASONS.some(season=>seasonIncludesYear(season,year)));
+  const seasons=[...TRIP_SEASONS,...otherYears.map(year=>({label:String(year),startYear:year,endYear:year}))]
+    .sort((a,b)=>b.startYear-a.startYear);
+  const season=seasons.find(item=>item.startYear===openSeason);
+  const inSeason=entry=>season&&seasonIncludesYear(season,tripYear(entry));
+  const yTrips=trips.filter(inSeason);
+  const yExpenses=expenses.filter(inSeason);
   const yHours=yTrips.reduce((s,t)=>{const h=(parseFloat(t.engineEnd)||0)-(parseFloat(t.engineStart)||0);return s+(h>0?h:0);},0);
-  const fuelExpenses=expenses.filter(e=>e.category==='fuel'&&new Date(e.date).getFullYear()===selectedYear);
+  const fuelExpenses=yExpenses.filter(e=>e.category==='fuel');
   const yFuel=fuelExpenses.reduce((s,e)=>s+(parseFloat(e.amount)||0),0);
   const bought=litreTotal(fuelExpenses.map(purchasedLitres));
   const consumed=litreTotal(yTrips.map(trip=>readLitres(trip.fuelConsumedLitres)));
-  const yExp=expenses.filter(e=>new Date(e.date).getFullYear()===selectedYear).reduce((s,e)=>s+(parseFloat(e.amount)||0),0);
+  const yExp=yExpenses.reduce((s,e)=>s+(parseFloat(e.amount)||0),0);
   const costPerH=yHours>0?(yFuel/yHours).toFixed(2):null;
 
   const mStatus=m=>{
@@ -1995,7 +2002,7 @@ function BilanTab({trips,expenses,totalHours}){
   const exportPDF=()=>{
     const{jsPDF}=window.jspdf;
     const doc=new jsPDF();
-    const yr=selectedYear;
+    const yr=season.label;
     doc.setFillColor(11,40,69);
     doc.rect(0,0,210,30,'F');
     doc.setTextColor(255,255,255);
@@ -2026,7 +2033,7 @@ function BilanTab({trips,expenses,totalHours}){
     const tripRows=yTrips.map(t=>{
       const h=(parseFloat(t.engineEnd)||0)-(parseFloat(t.engineStart)||0);
       return[
-        new Date(t.date).toLocaleDateString('fr-FR',{day:'numeric',month:'short'}),
+        new Date(t.date).toLocaleDateString('fr-FR',{day:'numeric',month:'short',year:'numeric'}),
         t.route||'—',
         (t.crew||[]).join(', ')||'—',
         h>0?h.toFixed(1)+'h':'—'
@@ -2036,17 +2043,16 @@ function BilanTab({trips,expenses,totalHours}){
     const afterTrips=doc.lastAutoTable.finalY+8;
     doc.setFontSize(11);doc.setFont('helvetica','bold');doc.setTextColor(11,40,69);
     doc.text('Depenses '+yr,14,afterTrips);
-    const yExpenses=expenses.filter(e=>new Date(e.date).getFullYear()===yr);
     const expRows=yExpenses.map(e=>{
       const cat=CATS.find(c=>c.id===e.category)||CATS[5];
       const who=e.paidBy==='stephane'?'Stephane':e.paidBy==='olivier'?'Olivier':e.paidBy==='lubin'?'Lubin':'Commun';
-      return[new Date(e.date).toLocaleDateString('fr-FR',{day:'numeric',month:'short'}),cat.label,e.description||'—',who,parseFloat(e.amount).toFixed(2)+' €'];
+      return[new Date(e.date).toLocaleDateString('fr-FR',{day:'numeric',month:'short',year:'numeric'}),cat.label,e.description||'—',who,parseFloat(e.amount).toFixed(2)+' €'];
     });
     doc.autoTable({startY:afterTrips+3,head:[['Date','Categorie','Description','Paye par','Montant']],body:expRows,styles:{fontSize:8,cellPadding:2},headStyles:{fillColor:[11,40,69],textColor:255,fontStyle:'bold'},alternateRowStyles:{fillColor:[245,246,248]},margin:{left:14,right:14},columnStyles:{4:{halign:'right'}}});
     const afterExp=doc.lastAutoTable.finalY+6;
     doc.setFont('helvetica','bold');doc.setFontSize(9);doc.setTextColor(11,40,69);
     doc.text('Total '+yr+' : '+yExp.toFixed(2)+' €  |  Part Stephane : '+(yExp/2).toFixed(2)+' €  |  Part Olivier : '+(yExp/2).toFixed(2)+' €',14,afterExp);
-    doc.save('bilan_leader805_'+yr+'.pdf');
+    doc.save('bilan_leader805_'+season.startYear+'-'+season.endYear+'.pdf');
   };
 
   const SubBtn=({id,label,badge})=>(
@@ -2059,13 +2065,10 @@ function BilanTab({trips,expenses,totalHours}){
   return(
     <div style={{padding:16}}>
       <div style={{fontSize:16,fontWeight:700,marginBottom:16}}>Bilan & Suivi</div>
-      <div style={{display:'flex',gap:6,marginBottom:16}}>
-        <SubBtn id="entretien" label="🔔 Entretien" badge={overdueCount+warnCount}/>
-        <SubBtn id="conso" label="⛽ Conso"/>
-        <SubBtn id="bilan" label="📊 Bilan PDF"/>
-      </div>
+      <button type="button" aria-expanded={showMaintenance} onClick={()=>setShowMaintenance(open=>!open)}
+        style={{...btn(),marginBottom:12,fontSize:12}}>🔔 Entretien{overdueCount+warnCount>0?` (${overdueCount+warnCount})`:''}</button>
 
-      {sub==='entretien'&&<>
+      {showMaintenance&&<>
         <div style={{background:'#0B2845',borderRadius:12,padding:'12px 14px',marginBottom:14,color:'white',display:'flex',justifyContent:'space-between',alignItems:'center'}}>
           <div>
             <div style={{fontSize:10,opacity:.7,letterSpacing:'.1em',marginBottom:2}}>HOROMÈTRE TOTAL</div>
@@ -2144,14 +2147,28 @@ function BilanTab({trips,expenses,totalHours}){
         })}
       </>}
 
+      {seasons.map(item=>{
+        const open=item.startYear===openSeason;
+        return (
+          <details key={item.startYear} className="record-group" open={open} style={{marginBottom:10}}
+            onToggle={event=>{
+              const expanded=event.currentTarget.open;
+              setOpenSeason(previous=>expanded?item.startYear:previous===item.startYear?null:previous);
+            }}>
+            <summary>
+              <span className="record-group-chevron" aria-hidden="true"/>
+              <span style={{flex:1,fontSize:15,fontWeight:700}}>{item.label}</span>
+            </summary>
+            {open&&<div style={{padding:12}}>
+              <div style={{display:'flex',gap:6,marginBottom:16}}>
+                <SubBtn id="bilan" label="📊 Bilan PDF"/>
+                <SubBtn id="conso" label="⛽ Conso"/>
+              </div>
       {sub==='conso'&&<>
-        <div style={{display:'flex',gap:8,marginBottom:14,overflowX:'auto'}}>
-          {years.map(y=><button key={y} onClick={()=>setSelectedYear(y)} style={{padding:'7px 16px',borderRadius:20,border:'2px solid '+(selectedYear===y?'#0B2845':'#E0E0E0'),background:selectedYear===y?'#0B2845':'white',color:selectedYear===y?'white':'#555',cursor:'pointer',fontSize:13,fontWeight:700,fontFamily:'inherit',flexShrink:0}}>{y}</button>)}
-        </div>
         <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10,marginBottom:16}}>
           {[
-            {icon:'⏱️',label:'Heures moteur '+selectedYear,val:Math.round(yHours)+' h',bg:'#E3F2FD',fg:'#1565C0'},
-            {icon:'⛽',label:'Coût carburant '+selectedYear,val:yFuel.toFixed(0)+' €',detail:'Gazole acheté : '+bought,bg:'#FFF3E0',fg:'#E65100'},
+            {icon:'⏱️',label:'Heures moteur '+season.label,val:Math.round(yHours)+' h',bg:'#E3F2FD',fg:'#1565C0'},
+            {icon:'⛽',label:'Coût carburant '+season.label,val:yFuel.toFixed(0)+' €',detail:'Gazole acheté : '+bought,bg:'#FFF3E0',fg:'#E65100'},
             {icon:'💶',label:'Coût / heure moteur',val:costPerH?costPerH+' €/h':'N/A',bg:'#E8F5E9',fg:'#2E7D32'},
             {icon:'🔥',label:'Gazole consommé',val:consumed,bg:'#FFEBEE',fg:'#C62828'},
           ].map((s,i)=>(
@@ -2163,9 +2180,9 @@ function BilanTab({trips,expenses,totalHours}){
             </div>
           ))}
         </div>
-        <div style={{fontSize:11,fontWeight:700,color:'#666',letterSpacing:'.1em',marginBottom:8}}>PLEINS {selectedYear}</div>
+        <div style={{fontSize:11,fontWeight:700,color:'#666',letterSpacing:'.1em',marginBottom:8}}>PLEINS {season.label}</div>
         {fuelExpenses.length===0?(
-          <div style={{textAlign:'center',padding:30,color:'#888'}}><div style={{fontSize:32,marginBottom:8}}>⛽</div><div style={{fontSize:13}}>Aucun plein en {selectedYear}</div></div>
+          <div style={{textAlign:'center',padding:30,color:'#888'}}><div style={{fontSize:32,marginBottom:8}}>⛽</div><div style={{fontSize:13}}>Aucun plein en {season.label}</div></div>
         ):(
           <div style={{background:'white',borderRadius:12,border:'1px solid #E8E8E8',overflow:'hidden'}}>
             {[...fuelExpenses].sort((a,b)=>new Date(b.date)-new Date(a.date)).map((e,i,arr)=>{const litres=purchasedLitres(e);return(
@@ -2173,7 +2190,7 @@ function BilanTab({trips,expenses,totalHours}){
                 <span style={{fontSize:20}}>⛽</span>
                 <div style={{flex:1}}>
                   <div style={{fontSize:12,fontWeight:600}}>{e.description||'Carburant'}</div>
-                  <div style={{fontSize:11,color:'#888'}}>{new Date(e.date).toLocaleDateString('fr-FR',{day:'numeric',month:'short'})}</div>
+                  <div style={{fontSize:11,color:'#888'}}>{new Date(e.date).toLocaleDateString('fr-FR',{day:'numeric',month:'short',year:'numeric'})}</div>
                 </div>
                 <div style={{fontSize:14,fontWeight:700,color:'#E65100',textAlign:'right'}}>
                   {parseFloat(e.amount).toFixed(2)}€
@@ -2182,7 +2199,7 @@ function BilanTab({trips,expenses,totalHours}){
               </div>
             );})}
             <div style={{display:'flex',justifyContent:'space-between',padding:'11px 14px',background:'#FFF3E0',fontWeight:700,fontSize:13}}>
-              <span>Total carburant {selectedYear}</span>
+              <span>Total carburant {season.label}</span>
               <span style={{color:'#E65100'}}>{yFuel.toFixed(2)} €</span>
             </div>
           </div>
@@ -2193,11 +2210,8 @@ function BilanTab({trips,expenses,totalHours}){
       </>}
 
       {sub==='bilan'&&<>
-        <div style={{display:'flex',gap:8,marginBottom:14,overflowX:'auto'}}>
-          {years.map(y=><button key={y} onClick={()=>setSelectedYear(y)} style={{padding:'7px 16px',borderRadius:20,border:'2px solid '+(selectedYear===y?'#0B2845':'#E0E0E0'),background:selectedYear===y?'#0B2845':'white',color:selectedYear===y?'white':'#555',cursor:'pointer',fontSize:13,fontWeight:700,fontFamily:'inherit',flexShrink:0}}>{y}</button>)}
-        </div>
         <div style={{background:'linear-gradient(135deg,#0B2845,#1A4A7A)',borderRadius:14,padding:'18px',marginBottom:14,color:'white'}}>
-          <div style={{fontSize:11,opacity:.7,letterSpacing:'.1em',marginBottom:8}}>BILAN {selectedYear} — APERÇU</div>
+          <div style={{fontSize:11,opacity:.7,letterSpacing:'.1em',marginBottom:8}}>BILAN {season.label} — APERÇU</div>
           <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
             {[
               [yTrips.length+'','sortie'+(yTrips.length>1?'s':'')],
@@ -2218,7 +2232,7 @@ function BilanTab({trips,expenses,totalHours}){
         <div style={{fontSize:11,fontWeight:700,color:'#666',letterSpacing:'.1em',marginBottom:8}}>DÉPENSES PAR CATÉGORIE</div>
         <div style={{background:'white',borderRadius:12,border:'1px solid #E8E8E8',overflow:'hidden',marginBottom:16}}>
           {CATS.map((c,i)=>{
-            const total=expenses.filter(e=>e.category===c.id&&new Date(e.date).getFullYear()===selectedYear).reduce((s,e)=>s+(parseFloat(e.amount)||0),0);
+            const total=yExpenses.filter(e=>e.category===c.id).reduce((s,e)=>s+(parseFloat(e.amount)||0),0);
             if(!total)return null;
             const pct=yExp>0?Math.round(total/yExp*100):0;
             return(
@@ -2239,10 +2253,14 @@ function BilanTab({trips,expenses,totalHours}){
           })}
         </div>
         <button onClick={exportPDF} style={{...btn(),width:'100%',padding:14,fontSize:14,borderRadius:12,display:'flex',alignItems:'center',justifyContent:'center',gap:10}}>
-          <span style={{fontSize:20}}>📄</span> Exporter le bilan {selectedYear} en PDF
+          <span style={{fontSize:20}}>📄</span> Exporter le bilan {season.label} en PDF
         </button>
         <div style={{marginTop:8,fontSize:11,color:'#888',textAlign:'center'}}>Sorties, équipage, dépenses, totaux</div>
       </>}
+            </div>}
+          </details>
+        );
+      })}
     </div>
   );
 }
