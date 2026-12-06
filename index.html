@@ -814,18 +814,22 @@ function Dashboard({trips,expenses,totalHours,totalExp,navTo,boatCode,hoursBase}
 
 // ── Logbook ──────────────────────────────────────────────────────────────────
 function LogbookTab({trips,upsertTrip,deleteTrip,view,setView,editItem,setEditItem}){
-  const[seasonOpen,setSeasonOpen]=useState(false);
+  const[openSeasons,setOpenSeasons]=useState({});
   if(view==='form')return<TripForm trip={editItem} onSave={async t=>{await upsertTrip({...t,id:t.id||uid()});setView('list');setEditItem(null);}} onCancel={()=>{setView('list');setEditItem(null);}}/>;
   if(view==='detail')return<TripDetail trip={editItem} onBack={()=>{setView('list');setEditItem(null);}} onEdit={()=>setView('form')} onDelete={async()=>{await deleteTrip(editItem.id);setView('list');setEditItem(null);}}/>;
 
-  const seasonTrips=[];
+  const seasons=[
+    {label:'Saison 2026 / 2027',startYear:2027,endYear:2027,trips:[],showWhenEmpty:true},
+    {label:'Saison 2025 / 2026',startYear:2025,endYear:2026,trips:[]},
+  ];
   const otherTrips=[];
   for(const trip of [...trips].reverse()){
     const year=new Date(trip.date || '').getUTCFullYear();
-    const group=year===2025||year===2026?seasonTrips:otherTrips;
+    const season=seasons.find(({startYear,endYear})=>startYear<=year&&year<=endYear);
+    const group=season?.trips||otherTrips;
     group.push(trip);
   }
-  seasonTrips.sort((a,b)=>new Date(b.date)-new Date(a.date));
+  for(const season of seasons)season.trips.sort((a,b)=>new Date(b.date)-new Date(a.date));
   const openTrip=trip=>{setEditItem(trip);setView('detail');};
 
   return(
@@ -834,29 +838,27 @@ function LogbookTab({trips,upsertTrip,deleteTrip,view,setView,editItem,setEditIt
         <div style={{fontSize:16,fontWeight:700}}>Sorties ({trips.length})</div>
         <button onClick={()=>{setEditItem(null);setView('form');}} style={btn()}>+ Nouvelle sortie</button>
       </div>
-      {!trips.length?(
-        <div style={{textAlign:'center',padding:'50px 20px',color:'#888'}}>
-          <div style={{fontSize:48,marginBottom:12}}>🌊</div>
-          <div style={{fontSize:14,fontWeight:600}}>Carnet vide</div>
-          <div style={{fontSize:12,marginTop:4}}>Enregistrez votre première sortie en mer</div>
-        </div>
-      ):(
-        <>
-          {seasonTrips.length>0&&(
-            <details className="record-group" open={seasonOpen} onToggle={event=>setSeasonOpen(event.currentTarget.open)} style={{marginBottom:10}}>
-              <summary>
-                <span className="record-group-chevron" aria-hidden="true"/>
-                <span style={{flex:1,fontSize:15,fontWeight:700}}>Saison 2025 / 2026</span>
-                <span style={{fontSize:12,color:'#526271'}}>{seasonTrips.length} sortie{seasonTrips.length>1?'s':''}</span>
-              </summary>
-              <div style={{padding:'10px 10px 0'}}>
-                <TripList trips={seasonTrips} openTrip={openTrip}/>
-              </div>
-            </details>
+      {seasons.filter(season=>season.showWhenEmpty||season.trips.length).map(season=>(
+        <details key={season.startYear} className="record-group" open={Boolean(openSeasons[season.startYear])}
+          onToggle={event=>{
+            const open=event.currentTarget.open;
+            setOpenSeasons(previous=>Boolean(previous[season.startYear])===open?previous:{...previous,[season.startYear]:open});
+          }} style={{marginBottom:10}}>
+          <summary>
+            <span className="record-group-chevron" aria-hidden="true"/>
+            <span style={{flex:1,fontSize:15,fontWeight:700}}>{season.label}</span>
+            <span style={{fontSize:12,color:'#526271'}}>{season.trips.length} sortie{season.trips.length===1?'':'s'}</span>
+          </summary>
+          {season.trips.length?(
+            <div style={{padding:'10px 10px 0'}}>
+              <TripList trips={season.trips} openTrip={openTrip}/>
+            </div>
+          ):(
+            <p style={{padding:'12px 14px',fontSize:13,color:'#526271'}}>Aucune sortie pour cette saison.</p>
           )}
-          <TripList trips={otherTrips} openTrip={openTrip}/>
-        </>
-      )}
+        </details>
+      ))}
+      <TripList trips={otherTrips} openTrip={openTrip}/>
     </div>
   );
 }
