@@ -760,7 +760,6 @@ function SharedNotes({boatCode}){
 }
 
 function Dashboard({trips,expenses,totalHours,totalExp,navTo,boatCode,hoursBase}){
-  const lastTrip=trips.length?trips[trips.length-1]:null;
   const yr=new Date().getFullYear(),mo=new Date().getMonth();
   const tripsYr=trips.filter(t=>new Date(t.date).getFullYear()===yr).length;
   const season=TRIP_SEASONS.find(item=>seasonIncludesYear(item,yr))||{label:`Saison ${yr}`,startYear:yr,endYear:yr};
@@ -832,26 +831,6 @@ function Dashboard({trips,expenses,totalHours,totalExp,navTo,boatCode,hoursBase}
 
       <div style={{fontSize:'0.9375rem',fontWeight:800,color:'#0B2845',letterSpacing:'.04em',marginBottom:8}}>NOTES DE L'ÉQUIPAGE</div>
       <SharedNotes boatCode={boatCode}/>
-
-      <div style={{fontSize:'0.9375rem',fontWeight:800,color:'#0B2845',letterSpacing:'.04em',marginBottom:8}}>DERNIÈRE SORTIE</div>
-      {lastTrip?(
-        <div style={{background:'white',borderRadius:12,padding:14,marginBottom:14,border:'1px solid #E8E8E8'}}>
-          <div style={{display:'flex',justifyContent:'space-between'}}>
-            <div>
-              <div style={{fontSize:14,fontWeight:600}}>{lastTrip.route||'Sortie sans nom'}</div>
-              <div style={{fontSize:12,color:'#888',marginTop:2}}>{new Date(lastTrip.date).toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'})}</div>
-            </div>
-            {lastTrip.departTime&&<div style={{fontSize:12,color:'#888'}}>{lastTrip.departTime}{lastTrip.returnTime?` → ${lastTrip.returnTime}`:''}</div>}
-          </div>
-          {lastTrip.crew?.length>0&&<div style={{marginTop:8,fontSize:12,color:'#555'}}>👥 {lastTrip.crew.join(', ')}</div>}
-        </div>
-      ):(
-        <div style={{background:'white',borderRadius:12,padding:24,marginBottom:14,textAlign:'center',border:'1px dashed #D0D0D0'}}>
-          <div style={{fontSize:36,marginBottom:8}}>📓</div>
-          <div style={{fontSize:13,color:'#888'}}>Aucune sortie enregistrée</div>
-          <button onClick={()=>navTo(1)} style={{...btn(),marginTop:12,fontSize:12,padding:'8px 16px'}}>+ Première sortie</button>
-        </div>
-      )}
 
       <div style={{fontSize:'0.9375rem',fontWeight:800,color:'#0B2845',letterSpacing:'.04em',marginBottom:8}}>ACCÈS RAPIDE</div>
       <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:10,marginBottom:14}}>
