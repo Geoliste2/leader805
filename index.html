@@ -1211,7 +1211,7 @@ const litreTotal=values=>{
   return recorded.length<values.length?total+' (partiel)':total;
 };
 
-function ExpensePie({categories,year}){
+function ExpensePie({categories,period}){
   const total=categories.reduce((sum,category)=>sum+category.total,0);
   const currency=new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR'});
   const percent=new Intl.NumberFormat('fr-FR',{style:'percent',maximumFractionDigits:1});
@@ -1225,8 +1225,8 @@ function ExpensePie({categories,year}){
   });
   const gradient=slices.map(slice=>`${slice.color} ${slice.start*100}% ${slice.end*100}%`).join(', ');
   return(
-    <section aria-label={`Répartition des dépenses ${year}`} style={{marginTop:16,padding:16,background:'white',borderRadius:12,border:'1px solid #E8E8E8'}}>
-      <h2 style={{fontSize:15,color:'#0B2845',margin:'0 0 14px'}}>Répartition des dépenses · {year}</h2>
+    <section aria-label={`Répartition des dépenses ${period}`} style={{marginTop:16,padding:16,background:'white',borderRadius:12,border:'1px solid #E8E8E8'}}>
+      <h2 style={{fontSize:15,color:'#0B2845',margin:'0 0 14px'}}>Répartition des dépenses · {period}</h2>
       <div aria-hidden="true" style={{width:160,maxWidth:'100%',aspectRatio:'1',margin:'0 auto 16px',borderRadius:'50%',background:`conic-gradient(${gradient})`}}/>
       <ul style={{display:'grid',gap:8,listStyle:'none',padding:0,margin:0}}>
         {slices.map(slice=>(
@@ -1245,12 +1245,18 @@ function ExpensePie({categories,year}){
 }
 
 function ExpensesTab({expenses,upsertExpense,deleteExpense,view,setView,editItem,setEditItem,totalExp,boatCode,versements=[],upsertVersement,deleteVersement}){
-  const[selectedYear,setSelectedYear]=useState(new Date().getFullYear());
+  const[selectedStartYear,setSelectedStartYear]=useState(null);
   const[showVForm,setShowVForm]=useState(false);
   if(view==='form')return<ExpenseForm expense={editItem} boatCode={boatCode} onSave={async e=>{await upsertExpense({...e,id:e.id||uid()});setView('list');setEditItem(null);}} onCancel={()=>{setView('list');setEditItem(null);}}/>;
 
-  const years=[...new Set(expenses.map(e=>new Date(e.date).getFullYear()))].sort((a,b)=>b-a);
-  const filtered=expenses.filter(e=>new Date(e.date).getFullYear()===selectedYear);
+  const otherYears=[...new Set(expenses.map(tripYear))]
+    .filter(year=>Number.isFinite(year)&&!TRIP_SEASONS.some(season=>seasonIncludesYear(season,year)));
+  const seasons=[...TRIP_SEASONS,...otherYears.map(year=>({label:String(year),startYear:year,endYear:year}))]
+    .sort((a,b)=>b.startYear-a.startYear);
+  const currentYear=new Date().getFullYear();
+  const selectedSeason=seasons.find(season=>season.startYear===selectedStartYear)
+    ||seasons.find(season=>seasonIncludesYear(season,currentYear))||seasons[0];
+  const filtered=expenses.filter(expense=>seasonIncludesYear(selectedSeason,tripYear(expense)));
   const groups=new Map(CATS.map(cat=>[cat.id,{...cat,entries:[],total:0}]));
   for(const expense of [...filtered].sort((a,b)=>new Date(b.date)-new Date(a.date))){
     const group=groups.get(expense.category)||groups.get('other');
@@ -1282,8 +1288,14 @@ function ExpensesTab({expenses,upsertExpense,deleteExpense,view,setView,editItem
       </div>
 
       <div style={{display:'flex',gap:8,marginBottom:14,overflowX:'auto',paddingBottom:2}}>
-        {years.map(y=>(<button key={y} onClick={()=>setSelectedYear(y)} style={{padding:'7px 18px',borderRadius:20,border:'2px solid '+(selectedYear===y?'#0B2845':'#E0E0E0'),background:selectedYear===y?'#0B2845':'white',color:selectedYear===y?'white':'#555',cursor:'pointer',fontSize:13,fontWeight:700,fontFamily:'inherit',flexShrink:0}}>{y}</button>))}
-        {!years.length&&<div style={{fontSize:13,color:'#888'}}>Aucune dépense</div>}
+        {seasons.map(season=>{
+          const active=season.startYear===selectedSeason.startYear;
+          return <button key={season.startYear} type="button" aria-pressed={active}
+            onClick={()=>setSelectedStartYear(season.startYear)}
+            style={{padding:'7px 12px',borderRadius:20,border:'2px solid '+(active?'#0B2845':'#E0E0E0'),background:active?'#0B2845':'white',color:active?'white':'#555',cursor:'pointer',fontSize:12,fontWeight:700,fontFamily:'inherit',flexShrink:0}}>
+            {season.label}
+          </button>;
+        })}
       </div>
 
       {/* Bandeau soldes */}
@@ -1340,17 +1352,17 @@ function ExpensesTab({expenses,upsertExpense,deleteExpense,view,setView,editItem
       </div>
 
       {byCat.length>0&&<>
-        <div style={{fontSize:11,fontWeight:700,color:'#666',letterSpacing:'.1em',marginBottom:8}}>PAR CATÉGORIE — {selectedYear}</div>
+        <div style={{fontSize:11,fontWeight:700,color:'#666',letterSpacing:'.1em',marginBottom:8}}>PAR CATÉGORIE — {selectedSeason.label}</div>
         <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:8,marginBottom:16}}>
           {byCat.map(c=><div key={c.id} style={{background:c.bg,borderRadius:10,padding:10}}><div style={{fontSize:20}}>{c.icon}</div><div style={{fontSize:10,color:c.fg,marginTop:4}}>{c.label}</div><div style={{fontSize:16,fontWeight:700,color:c.fg}}>{c.total.toFixed(0)}€</div></div>)}
         </div>
       </>}
 
-      <div style={{fontSize:11,fontWeight:700,color:'#666',letterSpacing:'.1em',marginBottom:8}}>HISTORIQUE — {selectedYear} ({filtered.length} dépense{filtered.length>1?'s':''}) </div>
+      <div style={{fontSize:11,fontWeight:700,color:'#666',letterSpacing:'.1em',marginBottom:8}}>HISTORIQUE — {selectedSeason.label} ({filtered.length} dépense{filtered.length>1?'s':''}) </div>
       {!filtered.length?(
-        <div style={{textAlign:'center',padding:40,color:'#888'}}><div style={{fontSize:40,marginBottom:8}}>💶</div><div style={{fontSize:13}}>Aucune dépense en {selectedYear}</div></div>
+        <div style={{textAlign:'center',padding:40,color:'#888'}}><div style={{fontSize:40,marginBottom:8}}>💶</div><div style={{fontSize:13}}>Aucune dépense en {selectedSeason.label}</div></div>
       ):(
-        <div key={selectedYear} style={{display:'grid',gap:8}}>
+        <div key={selectedSeason.label} style={{display:'grid',gap:8}}>
           {expenseGroups.map(cat=>(
             <details className="record-group" key={cat.id}>
               <summary>
@@ -1393,7 +1405,7 @@ function ExpensesTab({expenses,upsertExpense,deleteExpense,view,setView,editItem
           ))}
         </div>
       )}
-      {byCat.length>0&&<ExpensePie categories={byCat} year={selectedYear}/>}
+      {byCat.length>0&&<ExpensePie categories={byCat} period={selectedSeason.label}/>}
     </div>
   );
 }
