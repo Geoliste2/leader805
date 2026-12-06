@@ -884,11 +884,17 @@ function LogbookTab({trips,upsertTrip,deleteTrip,view,setView,editItem,setEditIt
   }
   for(const season of seasons)season.trips.sort((a,b)=>new Date(b.date)-new Date(a.date));
   const openTrip=trip=>{setEditItem(trip);setView('detail');};
+  const totalDistance=distanceTotal(trips);
 
   return(
     <div style={{padding:16}}>
       <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16}}>
-        <div style={{fontSize:16,fontWeight:700}}>Sorties ({trips.length})</div>
+        <div>
+          <div style={{fontSize:16,fontWeight:700}}>Sorties ({trips.length})</div>
+          {totalDistance.covered>0&&<div style={{fontSize:12,color:'#526271',marginTop:4}}>
+            {totalDistance.recorded?'':'≈ '}{formatKm(totalDistance.km)} au total{totalDistance.partial?` (partiel · ${totalDistance.covered}/${trips.length} sorties)`:''}
+          </div>}
+        </div>
         <button onClick={()=>{setEditItem(null);setView('form');}} style={btn()}>+ Nouvelle sortie</button>
       </div>
       {seasons.filter(season=>season.showWhenEmpty||season.trips.length).map(season=>(
@@ -929,6 +935,7 @@ function TripList({trips,openTrip}){
           <div style={{textAlign:'right',fontSize:11,color:'#888'}}>
             {trip.departTime&&<div>{trip.departTime}{trip.returnTime?`→${trip.returnTime}`:''}</div>}
             {dur&&<div style={{marginTop:2}}>⏱ {dur}h</div>}
+            <div style={{marginTop:2}}>{routeDistance(marineRoute(trip))}</div>
           </div>
         </div>
         <div style={{marginTop:8,display:'flex',gap:6,flexWrap:'wrap'}}>
@@ -998,6 +1005,10 @@ function TripForm({trip,onSave,onCancel}){
           <Fld label="Horomètre départ"><input type="number" step="0.1" value={f.engineStart} onChange={e=>set('engineStart',e.target.value)} placeholder="342.5" style={inp}/></Fld>
           <Fld label="Horomètre retour"><input type="number" step="0.1" value={f.engineEnd} onChange={e=>set('engineEnd',e.target.value)} placeholder="345.2" style={inp}/></Fld>
         </div>
+        <Fld label="Distance relevée (km)">
+          <input aria-label="Distance relevée (km)" type="number" inputMode="decimal" min="0" step="any"
+            value={f.distanceKm??''} onChange={e=>set('distanceKm',e.target.value)} style={inp}/>
+        </Fld>
         <Fld label="Gazole consommé (L)">
           <input aria-label="Gazole consommé (L)" type="number" inputMode="decimal" min="0" step="any"
             value={f.fuelConsumedLitres??''} onChange={e=>set('fuelConsumedLitres',e.target.value)} style={inp}/>
@@ -1046,106 +1057,94 @@ function TripForm({trip,onSave,onCancel}){
 }
 
 // ── RouteMap ─────────────────────────────────────────────────────────────────
-const ZONE_DEFAULT=[43.33,5.03]; // Carro / Côte Bleue
-
-async function geocode(name){
-  try{
-    const q=encodeURIComponent(name+', France, Méditerranée');
-    const r=await fetch(`https://nominatim.openstreetmap.org/search?q=${q}&format=json&limit=1`,{headers:{'Accept-Language':'fr'}});
-    const d=await r.json();
-    if(d[0])return[parseFloat(d[0].lat),parseFloat(d[0].lon)];
-  }catch{}
-  return null;
+// Approximate offshore checkpoints, ordered west to east.
+const OFFSHORE=[[43.302,5.05],[43.310,5.108],[43.316,5.20],[43.265,5.301],[43.186,5.326],[43.151,5.46],[43.139,5.60],[43.101,5.747],[43.018,5.90],[42.995,6.12],[43.025,6.192]];
+const COASTAL_STOPS=[
+  [/carro/,[43.3301,5.0425],0], [/sausset/,[43.3304,5.107],1],
+  [/ensues|redonn?/,[43.331,5.201],2], [/frioul/,[43.2784,5.3074],3],
+  [/ile verte/,[43.1552,5.6167],6], [/ciotat/,[43.1705,5.6094],6],
+  [/bandol/,[43.1314,5.7539],7], [/sanary/,[43.1157,5.8017],7],
+  [/embier|embiez/,[43.0809,5.7837],8], [/mandrier/,[43.081,5.927],8],
+  [/porquerolles/,[43.0028,6.1995],10], [/hyeres/,[43.0808,6.1585],10]
+];
+function marineStop(label){
+  const pair=label.match(/^(-?\d+(?:\.\d+)?)\s*[,;]\s*(-?\d+(?:\.\d+)?)$/);
+  if(pair){
+    const point=pair.slice(1).map(Number);
+    return Math.abs(point[0])<=90&&Math.abs(point[1])<=180?{point,label}:null;
+  }
+  const normalized=label.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9 ]/gi,' ').toLowerCase();
+  const match=COASTAL_STOPS.find(([pattern])=>pattern.test(normalized));
+  return match?{point:match[1],via:match[2],label}:null;
+}
+function distanceBetween(from,to){
+  const rad=Math.PI/180;
+  const [lat1,lon1]=from.map(value=>value*rad);
+  const [lat2,lon2]=to.map(value=>value*rad);
+  const h=Math.sin((lat2-lat1)/2)**2+Math.cos(lat1)*Math.cos(lat2)*Math.sin((lon2-lon1)/2)**2;
+  return 12742*Math.asin(Math.sqrt(Math.min(1,h)));
+}
+function marineRoute(trip){
+  const waypoints=(trip.waypoints||[]).map(label=>label.trim()).filter(Boolean);
+  const stops=(waypoints.length?waypoints:(trip.route||'').split('→').map(label=>label.trim()).filter(Boolean)).map(marineStop);
+  const legs=[];
+  let km=0;
+  for(let i=1;i<stops.length;i++){
+    const from=stops[i-1],to=stops[i];
+    if(!from||!to||from.point.join()===to.point.join())continue;
+    let via=[];
+    if(from.via!==undefined&&to.via!==undefined&&Math.abs(from.via-to.via)>=2){
+      via=OFFSHORE.slice(Math.min(from.via,to.via)+1,Math.max(from.via,to.via));
+      if(from.via>to.via)via.reverse();
+    }
+    const leg=[from.point,...via,to.point];
+    legs.push(leg);
+    for(let j=1;j<leg.length;j++)km+=distanceBetween(leg[j-1],leg[j]);
+  }
+  const recorded=readLitres(trip.distanceKm);
+  return {stops:stops.filter(Boolean),legs,km:recorded??(km>0?km:null),
+    partial:recorded===null&&stops.some(stop=>!stop),recorded:recorded!==null};
+}
+const formatKm=km=>new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1}).format(km)+' km';
+const routeDistance=route=>route.km===null?'Distance indisponible':
+  (route.recorded?'':'≈ ')+formatKm(route.km)+(route.partial?' (partiel)':'');
+function distanceTotal(trips){
+  const routes=trips.map(marineRoute);
+  return {km:routes.reduce((total,route)=>total+(route.km??0),0),
+    covered:routes.filter(route=>route.km!==null).length,
+    partial:routes.some(route=>route.km===null||route.partial),
+    recorded:routes.every(route=>route.recorded)};
 }
 
-function RouteMap({waypoints,date}){
+function RouteMap({trip}){
   const mapRef=React.useRef(null);
-  const mapInstance=React.useRef(null);
-  const[loading,setLoading]=useState(true);
-  const[coords,setCoords]=useState([]);
-  const[error,setError]=useState(false);
-
+  const route=React.useMemo(()=>marineRoute(trip),[trip]);
   useEffect(()=>{
-    if(!waypoints?.length)return;
-    let cancelled=false;
-    (async()=>{
-      setLoading(true);
-      const results=await Promise.all(waypoints.map(w=>geocode(w)));
-      if(cancelled)return;
-      const valid=results.filter(Boolean);
-      if(valid.length<1){setError(true);setLoading(false);return;}
-      setCoords(valid);
-      setLoading(false);
-    })();
-    return()=>{cancelled=true;};
-  },[waypoints?.join('|')]);
-
-  useEffect(()=>{
-    if(!mapRef.current||coords.length<1||loading)return;
-    // Destroy previous instance
-    if(mapInstance.current){mapInstance.current.remove();mapInstance.current=null;}
-    const center=coords.length===1?coords[0]:coords[Math.floor(coords.length/2)];
-    const map=L.map(mapRef.current,{zoomControl:true,attributionControl:false}).setView(center,11);
-    mapInstance.current=map;
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18}).addTo(map);
-    // Markers
-    const icons={
-      start:L.divIcon({className:'',html:'<div style="background:#2E7D32;color:white;border-radius:50%;width:28px;height:28px;display:flex;align-items:center;justify-content:center;font-size:14px;border:3px solid white;box-shadow:0 2px 6px rgba(0,0,0,.3)">⚓</div>',iconSize:[28,28],iconAnchor:[14,14]}),
-      end:L.divIcon({className:'',html:'<div style="background:#C62828;color:white;border-radius:50%;width:28px;height:28px;display:flex;align-items:center;justify-content:center;font-size:14px;border:3px solid white;box-shadow:0 2px 6px rgba(0,0,0,.3)">🏁</div>',iconSize:[28,28],iconAnchor:[14,14]}),
-      mid:L.divIcon({className:'',html:'<div style="background:#1565C0;color:white;border-radius:50%;width:22px;height:22px;display:flex;align-items:center;justify-content:center;font-size:11px;border:2px solid white;box-shadow:0 2px 4px rgba(0,0,0,.3)">⚡</div>',iconSize:[22,22],iconAnchor:[11,11]}),
-    };
-    coords.forEach((c,i)=>{
-      const icon=i===0?icons.start:i===coords.length-1?icons.end:icons.mid;
-      const label=waypoints[i]||'';
-      L.marker(c,{icon}).addTo(map).bindPopup(`<b>${label}</b>`);
-    });
-    if(coords.length>1){
-      L.polyline(coords,{color:'#1565C0',weight:3,opacity:.8,dashArray:'8,6'}).addTo(map);
-      map.fitBounds(L.latLngBounds(coords).pad(0.3));
+    if(!mapRef.current||!route.stops.length||!window.L)return;
+    const map=L.map(mapRef.current).setView(route.stops[0].point,11);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+      maxZoom:18,attribution:'© OpenStreetMap contributors'
+    }).addTo(map);
+    L.tileLayer('https://t1.openseamap.org/seamark/{z}/{x}/{y}.png',{
+      maxNativeZoom:18,maxZoom:18,attribution:'© OpenSeaMap'
+    }).addTo(map);
+    for(const stop of route.stops){
+      const label=document.createElement('span');
+      label.textContent=stop.label;
+      L.circleMarker(stop.point,{radius:5,color:'#fff',weight:2,fillColor:'#0B2845',fillOpacity:1}).addTo(map).bindPopup(label);
     }
-    return()=>{if(mapInstance.current){mapInstance.current.remove();mapInstance.current=null;}};
-  },[coords,loading]);
-
-  // Google Maps URL
-  const gmUrl=waypoints?.length?`https://www.google.com/maps/dir/${waypoints.map(w=>encodeURIComponent(w+' France')).join('/')}`:null;
-
-  if(!waypoints?.length)return null;
-
+    for(const leg of route.legs)L.polyline(leg,{color:'#135589',weight:3,dashArray:'7,5'}).addTo(map);
+    if(route.legs.length)map.fitBounds(L.latLngBounds(route.legs.flat()),{padding:[24,24],maxZoom:13});
+    return()=>map.remove();
+  },[route]);
   return(
     <div style={{marginBottom:14}}>
-      <div style={{fontSize:10,fontWeight:700,color:'#888',letterSpacing:'.1em',marginBottom:8}}>TRACÉ DU PARCOURS</div>
-      <div style={{background:'white',borderRadius:12,border:'1px solid #E8E8E8',overflow:'hidden'}}>
-        {/* Waypoints pills */}
-        <div style={{padding:'10px 14px',borderBottom:'1px solid #F0F0F0',display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}}>
-          {waypoints.map((w,i)=>(
-            <React.Fragment key={i}>
-              <span style={{fontSize:12,fontWeight:600,color:'#0B2845',background:'#E8F0FF',padding:'3px 10px',borderRadius:20}}>{i===0?'⚓ ':i===waypoints.length-1?'🏁 ':'⚡ '}{w}</span>
-              {i<waypoints.length-1&&<span style={{fontSize:12,color:'#CCC'}}>→</span>}
-            </React.Fragment>
-          ))}
-        </div>
-        {/* Map */}
-        <div style={{position:'relative',height:220}}>
-          {loading&&(
-            <div style={{position:'absolute',inset:0,background:'#F5F6F8',display:'flex',alignItems:'center',justifyContent:'center',flexDirection:'column',gap:8,zIndex:10}}>
-              <div style={{fontSize:24}}>🗺️</div>
-              <div style={{fontSize:12,color:'#888'}}>Chargement de la carte…</div>
-            </div>
-          )}
-          {error&&(
-            <div style={{position:'absolute',inset:0,background:'#F5F6F8',display:'flex',alignItems:'center',justifyContent:'center',flexDirection:'column',gap:8,zIndex:10}}>
-              <div style={{fontSize:12,color:'#888'}}>Carte indisponible — vérifiez la connexion</div>
-            </div>
-          )}
-          <div ref={mapRef} style={{width:'100%',height:'100%'}}/>
-        </div>
-        {/* Google Maps button */}
-        {gmUrl&&(
-          <a href={gmUrl} target="_blank" rel="noopener noreferrer" style={{display:'flex',alignItems:'center',justifyContent:'center',gap:8,padding:'12px 16px',borderTop:'1px solid #F0F0F0',textDecoration:'none',color:'#1A3A8F',fontSize:13,fontWeight:700,background:'#F0F4FF'}}>
-            <span style={{fontSize:18}}>🗺️</span> Ouvrir l'itinéraire dans Google Maps
-          </a>
-        )}
-      </div>
+      <div style={{fontSize:12,fontWeight:700,color:'#0B2845',marginBottom:8}}>CARTE MARINE · {routeDistance(route)}</div>
+      {route.stops.length>0&&<div ref={mapRef} style={{height:260,borderRadius:12,overflow:'hidden'}}/>}
+      <p style={{fontSize:12,color:'#526271',margin:'8px 0'}}>
+        {route.legs.length?'Tracé reconstitué à partir des escales. Carte indicative, impropre à la navigation.':'Ajoutez des étapes identifiables pour afficher le trajet estimé.'}
+        {route.partial&&' Certaines étapes ne sont pas localisées.'}
+      </p>
     </div>
   );
 }
@@ -1176,7 +1175,7 @@ function TripDetail({trip,onBack,onEdit,onDelete}){
         {trip.crew?.length>0&&<Mini icon="👥" label="Équipage" val={`${trip.crew.length} pers.`}/>}
       </div>
       {trip.crew?.length>0&&<Bloc label="ÉQUIPAGE"><p style={{margin:0,fontSize:13}}>{trip.crew.join(' · ')}</p></Bloc>}
-      {trip.waypoints?.length>0&&<RouteMap waypoints={trip.waypoints} date={trip.date}/>}
+      <RouteMap trip={trip}/>
       {(trip.windForce||trip.seaState||trip.weather)&&<Bloc label="MÉTÉO">
         {trip.windForce&&<p style={{margin:'0 0 4px',fontSize:13}}>💨 {trip.windForce}</p>}
         {trip.seaState&&<p style={{margin:'0 0 4px',fontSize:13}}>🌊 {trip.seaState}</p>}
