@@ -305,7 +305,7 @@ function App(){
   const hoursBase=parseFloat(localStorage.getItem(HOURS_BASE_KEY)??DEFAULT_HOURS_BASE);
   const totalHours=Math.round(hoursBase+trips.reduce((s,t)=>{const h=(parseFloat(t.engineEnd)||0)-(parseFloat(t.engineStart)||0);return s+(h>0?h:0);},0));
 
-  const TABS=[{icon:'⚓',label:'Accueil'},{icon:'📓',label:'Carnet'},{icon:'💶',label:'Dépenses'},{icon:'📋',label:'Admin'},{icon:'🆘',label:'Urgences'},{icon:'📈',label:'Bilan'}];
+  const TABS=[{icon:'⚓',label:'Accueil'},{icon:'📓',label:'Carnet'},{icon:'💶',label:'Dépenses'},{icon:'📋',label:'Admin'},{icon:'🆘',label:'Urgences'},{icon:'📈',label:'Bilan'},{icon:'💾',label:'Sauvegarde'}];
 
   return(
     <div style={{maxWidth:430,margin:'0 auto',height:'100vh',display:'flex',flexDirection:'column',background:'#F5F6F8'}}>
@@ -339,6 +339,7 @@ function App(){
             {tab===3&&<AdminTab docs={docs} upsertDoc={upsertDoc} deleteDoc={deleteDoc}/>}
             {tab===4&&<EmergencyTab/>}
             {tab===5&&<BilanTab trips={trips} expenses={expenses} totalHours={totalHours}/>}
+            {tab===6&&<BackupTab boatCode={boatCode} onRestored={()=>loadAll(boatCode)}/>}
           </>
         )}
       </div>
@@ -346,12 +347,175 @@ function App(){
       {/* Bottom nav */}
       <div style={{position:'fixed',bottom:0,left:'50%',transform:'translateX(-50%)',width:'100%',maxWidth:430,background:'white',borderTop:'1px solid #E0E0E0',display:'flex',zIndex:200,paddingBottom:'env(safe-area-inset-bottom)'}}>
         {TABS.map((t,i)=>(
-          <button key={i} onClick={()=>navTo(i)} style={{flex:1,display:'flex',flexDirection:'column',alignItems:'center',gap:2,padding:'8px 4px 10px',background:'none',border:'none',cursor:'pointer',color:tab===i?'#0B2845':'#999',fontFamily:'inherit'}}>
+          <button key={i} onClick={()=>navTo(i)} style={{flex:1,display:'flex',flexDirection:'column',alignItems:'center',gap:2,minWidth:0,padding:'8px 0 10px',background:'none',border:'none',cursor:'pointer',color:tab===i?'#0B2845':'#999',fontFamily:'inherit'}}>
             <span style={{fontSize:20}}>{t.icon}</span>
             <span style={{fontSize:10,fontWeight:tab===i?700:400}}>{t.label}</span>
             {tab===i&&<div style={{width:20,height:2,borderRadius:1,background:'#0B2845'}}/>}
           </button>
         ))}
+      </div>
+    </div>
+  );
+}
+
+const BACKUP_TABLES=['trips','expenses','versements','documents','notes'];
+const BACKUP_PAGE_SIZE=50;
+
+async function readBackupRows(table,boatCode){
+  const rows=[];
+  for(let offset=0;;offset+=BACKUP_PAGE_SIZE){
+    const {data,error}=await db.from(table).select('*').eq('boat_code',boatCode)
+      .order('id').range(offset,offset+BACKUP_PAGE_SIZE-1);
+    if(error)throw error;
+    rows.push(...data);
+    if(data.length<BACKUP_PAGE_SIZE)return rows;
+  }
+}
+
+function backupInvoicePaths(expenses,boatCode){
+  const bucket=db.storage.from('factures');
+  return [...new Set(expenses.filter(row=>row.data.invoiceUrl).map(row=>{
+    const path=`${boatCode}/${row.id}.pdf`;
+    if(bucket.getPublicUrl(path).data.publicUrl!==row.data.invoiceUrl)throw new Error('Facture incompatible');
+    return path;
+  }))];
+}
+
+const encodeBackupInvoice=blob=>new Promise((resolve,reject)=>{
+  const reader=new FileReader();
+  reader.onload=()=>resolve(reader.result.split(',')[1]);
+  reader.onerror=()=>reject(reader.error);
+  reader.readAsDataURL(blob);
+});
+
+function BackupTab({boatCode,onRestored}){
+  const [busy,setBusy]=useState(false);
+  const [status,setStatus]=useState(null);
+  const [pending,setPending]=useState(null);
+  const picker=React.useRef(null);
+  const localSettings={
+    [SPECS_KEY]:value=>value&&typeof value==='object'&&!Array.isArray(value),
+    [MOUILLAGES_KEY]:Array.isArray,
+    [DOCPHOTOS_KEY]:value=>value&&typeof value==='object'&&!Array.isArray(value),
+    [MAINTENANCE_KEY]:Array.isArray,
+    [HOURS_BASE_KEY]:value=>typeof value==='number'&&Number.isFinite(value)&&value>=0,
+  };
+
+  const download=async()=>{
+    setBusy(true);setStatus(null);
+    try{
+      const tables=Object.fromEntries(await Promise.all(BACKUP_TABLES.map(async table=>
+        [table,await readBackupRows(table,boatCode)])));
+      const settings=Object.fromEntries(Object.keys(localSettings)
+        .map(key=>[key,localStorage.getItem(key)]).filter(([,value])=>value!==null));
+      const invoices={};
+      const bucket=db.storage.from('factures');
+      for(const path of backupInvoicePaths(tables.expenses,boatCode)){
+        const response=await fetch(bucket.getPublicUrl(path).data.publicUrl);
+        if(!response.ok)throw new Error('Facture indisponible');
+        invoices[path]=await encodeBackupInvoice(await response.blob());
+      }
+      const savedAt=new Date().toISOString();
+      const backup={format:'leader805',version:1,savedAt,tables,settings,invoices};
+      const url=URL.createObjectURL(new Blob([JSON.stringify(backup)],{type:'application/json'}));
+      const link=document.createElement('a');
+      link.href=url;
+      link.download=`leader805-sauvegarde-${savedAt.slice(0,10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),60000);
+      setStatus({text:'Téléchargement de la sauvegarde lancé.'});
+    }catch{
+      setStatus({error:true,text:'Sauvegarde impossible. Vérifie la connexion puis réessaie.'});
+    }finally{
+      setBusy(false);
+    }
+  };
+
+  const selectBackup=async event=>{
+    const file=event.target.files[0];
+    event.target.value='';
+    if(!file)return;
+    setBusy(true);setStatus(null);setPending(null);
+    try{
+      const backup=JSON.parse(await file.text());
+      if(backup?.format!=='leader805'||backup.version!==1||!Number.isFinite(Date.parse(backup.savedAt))
+        ||!backup.tables||!backup.settings||Array.isArray(backup.settings))throw new Error();
+      for(const table of BACKUP_TABLES){
+        const rows=backup.tables[table];
+        if(!Array.isArray(rows)||rows.some(row=>typeof row?.id!=='string'||!row.id||row.boat_code!==boatCode
+          ||(['trips','expenses'].includes(table)&&(!row.data||typeof row.data!=='object'||Array.isArray(row.data)))))throw new Error();
+      }
+      for(const [key,validate] of Object.entries(localSettings)){
+        if(Object.hasOwn(backup.settings,key)){
+          const value=backup.settings[key];
+          if(typeof value!=='string'||!validate(JSON.parse(value)))throw new Error();
+        }
+      }
+      if(!backup.invoices||Array.isArray(backup.invoices))throw new Error();
+      for(const path of backupInvoicePaths(backup.tables.expenses,boatCode)){
+        const encoded=backup.invoices[path];
+        if(typeof encoded!=='string'||!encoded||!atob(encoded).startsWith('%PDF-'))throw new Error();
+      }
+      setPending(backup);
+    }catch{
+      setStatus({error:true,text:'Ce fichier est illisible ou incompatible avec ce carnet.'});
+    }finally{
+      setBusy(false);
+    }
+  };
+
+  const restore=async()=>{
+    setBusy(true);setStatus(null);
+    try{
+      const bucket=db.storage.from('factures');
+      for(const path of backupInvoicePaths(pending.tables.expenses,boatCode)){
+        const bytes=Uint8Array.from(atob(pending.invoices[path]),char=>char.charCodeAt(0));
+        const {error}=await bucket.upload(path,bytes,{upsert:false,contentType:'application/pdf'});
+        if(error&&!['Duplicate','ResourceAlreadyExists'].includes(error.error)&&String(error.statusCode)!=='409')throw error;
+      }
+      for(const table of BACKUP_TABLES){
+        for(const row of pending.tables[table]){
+          const {error}=await db.from(table).upsert(row,{onConflict:'id',ignoreDuplicates:true});
+          if(error)throw error;
+        }
+      }
+      const keys=Object.keys(localSettings).filter(key=>Object.hasOwn(pending.settings,key));
+      const previous=new Map(keys.map(key=>[key,localStorage.getItem(key)]));
+      try{
+        for(const key of keys)localStorage.removeItem(key);
+        for(const key of keys)localStorage.setItem(key,pending.settings[key]);
+      }catch(error){
+        for(const key of keys)localStorage.removeItem(key);
+        for(const [key,value] of previous)if(value!==null)localStorage.setItem(key,value);
+        throw error;
+      }
+      setPending(null);
+      setStatus({text:'Restauration terminée.'});
+    }catch{
+      setStatus({error:true,text:'Restauration interrompue. Vérifie la connexion et l’espace disponible. Tu peux reprendre avec le même fichier.'});
+    }finally{
+      await onRestored();
+      setBusy(false);
+    }
+  };
+
+  return(
+    <div style={{padding:16}}>
+      <div style={{background:'white',borderRadius:14,padding:16,display:'grid',gap:12}}>
+        <div style={{fontSize:14,color:'#52687B',lineHeight:1.5}}>Le fichier contient les sorties, dépenses, versements, notes, documents, factures PDF et réglages de cet appareil.</div>
+        <button type="button" disabled={busy||!!pending} onClick={download} style={{...btn(),width:'100%',padding:14,fontSize:15}}>Sauvegarder les données</button>
+        <button type="button" disabled={busy} onClick={()=>picker.current.click()} style={{...btn('#E3EAF1','#0B2845'),width:'100%',padding:14,fontSize:15}}>Restaurer les données</button>
+        <input ref={picker} type="file" accept=".json,application/json" hidden onChange={selectBackup}/>
+        {pending&&<div style={{display:'grid',gap:10,fontSize:14,lineHeight:1.5}}>
+          <strong>Sauvegarde du {new Date(pending.savedAt).toLocaleDateString('fr-FR')}</strong>
+          <div>Les entrées manquantes seront récupérées et les entrées déjà présentes seront conservées. Les réglages locaux inclus dans le fichier remplaceront ceux de cet appareil.</div>
+          <button type="button" disabled={busy} style={btn()} onClick={restore}>Confirmer la restauration</button>
+          <button type="button" disabled={busy} style={btn('#F0F0F0','#555')} onClick={()=>setPending(null)}>Annuler</button>
+        </div>}
+        {busy&&<div role="status">Opération en cours…</div>}
+        {status&&<div role={status.error?'alert':'status'} style={{fontSize:14,color:status.error?'#A32626':'#226642'}}>{status.text}</div>}
       </div>
     </div>
   );
