@@ -250,11 +250,11 @@ function OnlineMembers(){
     };
   },[]);
 
-  return <footer role="status" style={{padding:'14px 16px 8px',textAlign:'center',color:'#536477',fontSize:11,lineHeight:1.5,overflowWrap:'anywhere'}}>
+  return <div role="status" style={{padding:'7px 16px',textAlign:'center',color:'#536477',fontSize:11,lineHeight:1.5,overflowWrap:'anywhere'}}>
     {names?.length>0
       ? <><span aria-hidden="true" style={{color:'#23844A'}}>● </span>En ligne · {names.join(', ')}</>
       : names===null?'Présence indisponible':'Personne en ligne'}
-  </footer>;
+  </div>;
 }
 
 function BoatApp({boatCode,isOwner}){
@@ -422,6 +422,8 @@ function BoatApp({boatCode,isOwner}){
         </div>
       </div>
 
+      <OnlineMembers/>
+
       {/* Content */}
       <div className="scroll" style={{flex:1,paddingBottom:70}}>
         {shareError&&<p role="alert" style={{padding:'0 16px',color:'#A32626'}}>{shareError} <button onClick={loadShared} style={btn()}>Actualiser</button></p>}
@@ -445,7 +447,6 @@ function BoatApp({boatCode,isOwner}){
             </>}
           </>
         )}
-        <OnlineMembers/>
       </div>
 
       {/* Bottom nav */}
