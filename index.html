@@ -49,7 +49,6 @@ const SUPA_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJ
 const db=supabase.createClient(SUPA_URL,SUPA_KEY);
 
 // ── Constants ───────────────────────────────────────────────────────────────
-const CODE_KEY='leader805_code';
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2);
 
 const TRIP_SEASONS=[
@@ -153,48 +152,75 @@ const compressImage=file=>new Promise(resolve=>{
 });
 
 // ── Login ───────────────────────────────────────────────────────────────────
-function LoginScreen({onLogin}){
-  const[code,setCode]=useState('');
-  const[loading,setLoading]=useState(false);
-  const[error,setError]=useState('');
-
-  const go=async()=>{
-    if(!code.trim())return;
-    setLoading(true);setError('');
+function LoginScreen({error}){
+  const [email,setEmail]=useState('');
+  const [password,setPassword]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState('');
+  const login=async event=>{
+    event.preventDefault();
+    setBusy(true);setMessage('');
     try{
-      const{error:err}=await db.from('trips').select('id').eq('boat_code',code.toUpperCase()).limit(1);
-      if(err)throw err;
-      localStorage.setItem(CODE_KEY,code.toUpperCase());
-      onLogin(code.toUpperCase());
-    }catch{setError('Code incorrect ou connexion impossible.');}
-    setLoading(false);
+      const {error}=await db.auth.signInWithPassword({email:email.trim(),password});
+      if(error)throw error;
+    }catch{setMessage('Connexion impossible. Vérifie tes identifiants ou demande un lien à Stéphane.');}
+    finally{setBusy(false);}
   };
-
-  return(
-    <div style={{minHeight:'100vh',background:'linear-gradient(160deg,#0B2845 0%,#1A4A7A 60%,#0D3560 100%)',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',padding:32}}>
-      <div style={{fontSize:72,marginBottom:16}}>⚓</div>
-      <div style={{fontSize:26,fontWeight:700,color:'white',marginBottom:4}}>Leader 805</div>
-      <div style={{fontSize:14,color:'rgba(255,255,255,.6)',marginBottom:48}}>Carnet de bord familial</div>
-      <div style={{width:'100%',maxWidth:340,background:'white',borderRadius:20,padding:28,boxShadow:'0 20px 60px rgba(0,0,0,.35)'}}>
-        <div style={{fontSize:15,fontWeight:700,marginBottom:6}}>Code bateau</div>
-        <div style={{fontSize:12,color:'#888',marginBottom:16}}>Entrez le code partagé par Stéphane</div>
-        <input type="text" value={code} onChange={e=>setCode(e.target.value.toUpperCase())} onKeyDown={e=>e.key==='Enter'&&go()} placeholder="LEADER805" style={{...inp,fontSize:22,fontWeight:700,textAlign:'center',letterSpacing:'.12em',marginBottom:12}}/>
-        {error&&<div style={{fontSize:12,color:'#C62828',marginBottom:12,textAlign:'center'}}>{error}</div>}
-        <button onClick={go} disabled={loading||!code} style={{...btn(),width:'100%',padding:14,fontSize:15,borderRadius:12,opacity:(loading||!code)?0.5:1}}>
-          {loading?'Connexion…':'→ Accéder au carnet'}
-        </button>
-        <div style={{marginTop:16,fontSize:11,color:'#BBB',textAlign:'center'}}>
-          Partagez ce code avec Olivier et Lubin
-        </div>
-      </div>
-    </div>
-  );
+  return <main style={{maxWidth:430,margin:'32px auto',padding:24}}>
+    <h1>⚓ Leader 805</h1>
+    <p>Connecte-toi au carnet Géoliste 2.</p>
+    <form onSubmit={login} style={{display:'grid',gap:12}}>
+      <label>Adresse e-mail<input style={inp} type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)}/></label>
+      <label>Mot de passe<input style={inp} type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/></label>
+      <button style={btn()} disabled={busy}>{busy?'Connexion…':'Se connecter'}</button>
+    </form>
+    {(message||error)&&<p role="alert">{message||error}</p>}
+  </main>;
 }
 
-// ── App ─────────────────────────────────────────────────────────────────────
 function App(){
-  const saved=localStorage.getItem(CODE_KEY);
-  const[boatCode,setBoatCode]=useState(saved||'');
+  const [session,setSession]=useState(undefined);
+  const [membership,setMembership]=useState(null);
+  const [error,setError]=useState('');
+  const userId=session?.user.id;
+  useEffect(()=>{
+    let active=true;
+    const invitation=new URLSearchParams(location.hash.slice(1));
+    const token=invitation.get('invitation');
+    const type=invitation.get('type')==='invite'?'invite':'magiclink';
+    if(token)history.replaceState(null,'',location.pathname+location.search);
+    const {data:{subscription}}=db.auth.onAuthStateChange((event,nextSession)=>{
+      if(active&&event!=='INITIAL_SESSION')setSession(nextSession);
+    });
+    (async()=>{
+      try{
+        const result=token?await db.auth.verifyOtp({token_hash:token,type}):await db.auth.getSession();
+        if(result.error)throw result.error;
+        if(active)setSession(result.data.session);
+      }catch{
+        if(active){setSession(null);setError('Connexion indisponible ou lien expiré.');}
+      }
+    })();
+    return()=>{active=false;subscription.unsubscribe();};
+  },[]);
+  useEffect(()=>{
+    if(!userId){setMembership(null);return;}
+    let active=true;
+    db.from('leader805_members').select('boat_code,is_owner').maybeSingle().then(({data,error})=>{
+      if(!active)return;
+      setMembership(data?{...data,userId}:null);
+      setError(error?'Vérification de l’accès impossible.':'');
+      if(!data&&!error)setError('Ce compte ne fait pas partie du carnet Géoliste 2.');
+    });
+    return()=>{active=false;};
+  },[userId]);
+  if(session===undefined||(session&&!error&&membership?.userId!==userId))return <p role="status">Connexion au carnet…</p>;
+  if(!session)return <LoginScreen error={error}/>;
+  if(membership?.userId!==userId)return <main style={{padding:24}}><p role="alert">{error}</p><button style={btn()} onClick={()=>db.auth.signOut({scope:'local'})}>Changer de compte</button></main>;
+  return <BoatApp key={userId} boatCode={membership.boat_code} isOwner={membership.is_owner}/>;
+}
+
+function BoatApp({boatCode,isOwner}){
   const[tab,setTab]=useState(0);
   const[trips,setTrips]=useState([]);
   const[expenses,setExpenses]=useState([]);
@@ -260,7 +286,7 @@ function App(){
 
   const deleteTrip=async id=>{
     setTrips(p=>p.filter(t=>t.id!==id));
-    await db.from('trips').delete().eq('id',id);
+    await db.from('trips').delete().eq('id',id).eq('boat_code',boatCode);
   };
 
   const upsertExpense=async expense=>{
@@ -272,7 +298,7 @@ function App(){
 
   const deleteExpense=async id=>{
     setExpenses(p=>p.filter(e=>e.id!==id));
-    await db.from('expenses').delete().eq('id',id);
+    await db.from('expenses').delete().eq('id',id).eq('boat_code',boatCode);
   };
 
   const upsertVersement=async v=>{
@@ -284,25 +310,60 @@ function App(){
 
   const deleteVersement=async id=>{
     setVersements(p=>p.filter(v=>v.id!==id));
-    await db.from('versements').delete().eq('id',id);
-  };
-
-  const upsertDoc=async doc=>{
-    setDocs(p=>p.find(d=>d.id===doc.id)?p.map(d=>d.id===doc.id?doc:d):[...p,doc]);
-    await db.from('documents').upsert({...doc,boat_code:boatCode,updated_at:new Date().toISOString()});
+    await db.from('versements').delete().eq('id',id).eq('boat_code',boatCode);
   };
 
   const deleteDoc=async id=>{
     setDocs(p=>p.filter(d=>d.id!==id));
-    await db.from('documents').delete().eq('id',id);
+    await db.from('documents').delete().eq('id',id).eq('boat_code',boatCode);
   };
 
+  const [shared,setShared]=useState(undefined);
+  const [shareError,setShareError]=useState('');
+  const [writing,setWriting]=useState(false);
+  const loadShared=useCallback(async()=>{
+    const {data,error}=await db.from('leader805_shared_settings').select('settings,revision').eq('boat_code',boatCode).maybeSingle();
+    if(error){setShareError('Données partagées indisponibles.');return;}
+    setShared(previous=>previous&&(!data||previous.revision>data.revision)?previous:data);
+  },[boatCode]);
+  useEffect(()=>{
+    loadShared();
+    const timer=setInterval(loadShared,10000);
+    window.addEventListener('focus',loadShared);
+    return()=>{clearInterval(timer);window.removeEventListener('focus',loadShared);};
+  },[loadShared]);
+
+  const saveSettings=async patch=>{
+    if(!shared||writing)return false;
+    setWriting(true);setShareError('');
+    try{
+      const {data,error}=await db.from('leader805_shared_settings')
+        .update({settings:{...shared.settings,...patch},revision:shared.revision+1})
+        .eq('boat_code',boatCode).eq('revision',shared.revision).select('settings,revision').maybeSingle();
+      if(error)throw error;
+      if(!data){await loadShared();setShareError('Une autre personne vient de modifier le carnet. Vérifie les données puis réessaie.');return false;}
+      setShared(previous=>previous&&previous.revision>data.revision?previous:data);
+      return true;
+    }catch{setShareError('Enregistrement impossible. Vérifie la connexion puis réessaie.');return false;}
+    finally{setWriting(false);}
+  };
+
+  const seedSettings=async settings=>{
+    setWriting(true);setShareError('');
+    try{
+      const {data,error}=await db.from('leader805_shared_settings')
+        .insert({boat_code:boatCode,settings}).select('settings,revision').single();
+      if(error)throw error;
+      setShared(data);
+    }catch{await loadShared();setShareError('Transfert impossible. Vérifie la connexion et réessaie.');}
+    finally{setWriting(false);}
+  };
+
+  const settings=shared?.settings||{};
   const navTo=i=>{setTab(i);setView('list');setEditItem(null);};
 
-  if(!boatCode)return<LoginScreen onLogin={setBoatCode}/>;
-
   const totalExp=expenses.reduce((s,e)=>s+(parseFloat(e.amount)||0),0);
-  const hoursBase=parseFloat(localStorage.getItem(HOURS_BASE_KEY)??DEFAULT_HOURS_BASE);
+  const hoursBase=parseFloat(settings[HOURS_BASE_KEY]??DEFAULT_HOURS_BASE);
   const totalHours=Math.round(hoursBase+trips.reduce((s,t)=>{const h=(parseFloat(t.engineEnd)||0)-(parseFloat(t.engineStart)||0);return s+(h>0?h:0);},0));
 
   const TABS=[{icon:'⚓',label:'Accueil'},{icon:'📓',label:'Carnet'},{icon:'💶',label:'Dépenses'},{icon:'📋',label:'Admin'},{icon:'🆘',label:'Urgences'},{icon:'📈',label:'Bilan'},{icon:'💾',label:'Sauvegarde'}];
@@ -319,13 +380,14 @@ function App(){
           <div style={{display:'flex',alignItems:'center',gap:8}}>
             {syncing&&<div style={{fontSize:10,opacity:.7}}>↑ sync…</div>}
             <div style={{width:8,height:8,borderRadius:4,background:online?'#4CAF50':'#EF5350'}}/>
-            <div style={{fontSize:10,opacity:.6}}>{boatCode}</div>
+            <button style={{...btn('#203D58','#fff'),fontSize:11,padding:'6px 8px'}} onClick={()=>db.auth.signOut({scope:'local'})}>Déconnexion</button>
           </div>
         </div>
       </div>
 
       {/* Content */}
       <div className="scroll" style={{flex:1,paddingBottom:70}}>
+        {shareError&&<p role="alert" style={{padding:'0 16px',color:'#A32626'}}>{shareError} <button onClick={loadShared} style={btn()}>Actualiser</button></p>}
         {loading&&!trips.length&&!expenses.length?(
           <div style={{display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',height:300,gap:12}}>
             <div style={{fontSize:40}}>⚓</div>
@@ -333,13 +395,17 @@ function App(){
           </div>
         ):(
           <>
-            {tab===0&&<Dashboard trips={trips} expenses={expenses} totalHours={totalHours} totalExp={totalExp} navTo={navTo} boatCode={boatCode} hoursBase={hoursBase}/>}
+            {tab===0&&<Dashboard trips={trips} expenses={expenses} totalHours={totalHours} totalExp={totalExp} navTo={navTo} boatCode={boatCode} hoursBase={hoursBase} settings={settings}/>}
             {tab===1&&<LogbookTab trips={trips} upsertTrip={upsertTrip} deleteTrip={deleteTrip} view={view} setView={setView} editItem={editItem} setEditItem={setEditItem}/>}
             {tab===2&&<ExpensesTab expenses={expenses} upsertExpense={upsertExpense} deleteExpense={deleteExpense} view={view} setView={setView} editItem={editItem} setEditItem={setEditItem} totalExp={totalExp} boatCode={boatCode} versements={versements} upsertVersement={upsertVersement} deleteVersement={deleteVersement}/>}
-            {tab===3&&<AdminTab docs={docs} upsertDoc={upsertDoc} deleteDoc={deleteDoc}/>}
+            {tab===3&&(shared?<AdminTab docs={docs} deleteDoc={deleteDoc} settings={settings} saveSettings={saveSettings}/>:<p style={{padding:16}}>Les données administratives seront disponibles après le transfert depuis l’iPhone de Stéphane.</p>)}
             {tab===4&&<EmergencyTab/>}
-            {tab===5&&<BilanTab trips={trips} expenses={expenses} totalHours={totalHours}/>}
-            {tab===6&&<BackupTab boatCode={boatCode} onRestored={()=>loadAll(boatCode)}/>}
+            {tab===5&&<BilanTab trips={trips} expenses={expenses} totalHours={totalHours} settings={settings} saveSettings={saveSettings} canEdit={!!shared}/>}
+            {tab===6&&<>
+              {isOwner&&<OwnerTools shared={shared} writing={writing} seedSettings={seedSettings}/>}
+              <MemberPassword/>
+              <BackupTab boatCode={boatCode} settings={settings} saveSettings={saveSettings} ready={!!shared} onRestored={()=>loadAll(boatCode)}/>
+            </>}
           </>
         )}
       </div>
@@ -388,7 +454,90 @@ const encodeBackupInvoice=blob=>new Promise((resolve,reject)=>{
   reader.readAsDataURL(blob);
 });
 
-function BackupTab({boatCode,onRestored}){
+function OwnerTools({shared,writing,seedSettings}){
+  const [confirming,setConfirming]=useState(false);
+  const [email,setEmail]=useState('');
+  const [invitation,setInvitation]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState('');
+  const migrate=()=>{
+    const initial=Object.fromEntries([SPECS_KEY,MOUILLAGES_KEY,DOCPHOTOS_KEY,MAINTENANCE_KEY,HOURS_BASE_KEY]
+      .map(key=>[key,localStorage.getItem(key)]).filter(([,value])=>value!==null));
+    if(!Object.keys(initial).length){setMessage('Aucune donnée locale détectée. Ouvre Leader 805 sur ton iPhone habituel, dans le navigateur où tu as saisi les données.');return;}
+    try{Object.values(initial).forEach(value=>JSON.parse(value));}
+    catch{setMessage('Une donnée locale est illisible. Le transfert a été interrompu.');return;}
+    seedSettings(initial);
+  };
+  const makeLink=async event=>{
+    event.preventDefault();
+    setBusy(true);setMessage('');setInvitation('');
+    try{
+      const {data,error}=await db.functions.invoke('leader805-member-link',{body:{email:email.trim()}});
+      if(error||!data?.url)throw error||new Error();
+      setInvitation(data.url);
+    }catch{setMessage('Lien indisponible. Vérifie que cette adresse appartient à un membre autorisé.');}
+    finally{setBusy(false);}
+  };
+  return <section style={{padding:16,display:'grid',gap:12}}>
+    {shared===null&&<>
+      <button style={btn()} disabled={writing} onClick={()=>setConfirming(true)}>Partager les données de mon iPhone</button>
+      {confirming&&<div>
+        <p>Confirme depuis l’iPhone de référence. Les documents et les réglages enregistrés dans ce navigateur seront accessibles aux quatre membres du carnet.</p>
+        <button style={btn()} disabled={writing} onClick={migrate}>Confirmer le transfert</button>
+      </div>}
+    </>}
+    {shared&&<div role="status">Les données de référence sont partagées.</div>}
+    <form onSubmit={makeLink} style={{display:'grid',gap:8}}>
+      <label>Adresse du membre<input type="email" required style={inp} value={email} onChange={e=>setEmail(e.target.value)}/></label>
+      <button style={btn()} disabled={busy}>Créer un lien de connexion</button>
+    </form>
+    {invitation&&<label>Lien individuel à transmettre au membre<input readOnly style={inp} value={invitation} onFocus={e=>e.target.select()}/></label>}
+    {message&&<div role="status">{message}</div>}
+  </section>;
+}
+
+function MemberPassword(){
+  const [password,setPassword]=useState('');
+  const [message,setMessage]=useState('');
+  const [busy,setBusy]=useState(false);
+  const save=async event=>{
+    event.preventDefault();
+    setBusy(true);setMessage('');
+    try{
+      const {error}=await db.auth.updateUser({password});
+      if(error)throw error;
+      setMessage('Mot de passe enregistré.');setPassword('');
+    }catch{setMessage('Mot de passe non enregistré. Réessaie avec un mot de passe différent.');}
+    finally{setBusy(false);}
+  };
+  return <details style={{margin:16}}><summary>Définir mon mot de passe</summary>
+    <form onSubmit={save} style={{display:'grid',gap:8,marginTop:8}}>
+      <input aria-label="Nouveau mot de passe" style={inp} type="password" autoComplete="new-password" minLength={12} required value={password} onChange={e=>setPassword(e.target.value)}/>
+      <button style={btn()} disabled={busy}>Enregistrer mon mot de passe</button>
+    </form>
+    {message&&<p role="status">{message}</p>}
+  </details>;
+}
+
+function InvoiceLink({url,label}){
+  const [message,setMessage]=useState('');
+  const open=async()=>{
+    setMessage('');
+    const bucket=db.storage.from('factures');
+    const base=bucket.getPublicUrl('').data.publicUrl.replace(/\/?$/,'/');
+    if(!url.startsWith(base)){setMessage('Facture indisponible.');return;}
+    const tab=window.open('about:blank','_blank');
+    try{
+      const {data,error}=await bucket.createSignedUrl(decodeURIComponent(url.slice(base.length)),60);
+      if(error)throw error;
+      if(tab){tab.opener=null;tab.location.replace(data.signedUrl);}
+      else window.location.assign(data.signedUrl);
+    }catch{tab?.close();setMessage('Facture indisponible.');}
+  };
+  return <span><button type="button" onClick={open} style={{border:0,background:'transparent',padding:0,color:'#1565C0',font:'inherit',cursor:'pointer'}}>{label}</button>{message&&<span role="alert"> {message}</span>}</span>;
+}
+
+function BackupTab({boatCode,settings,saveSettings,ready,onRestored}){
   const [busy,setBusy]=useState(false);
   const [status,setStatus]=useState(null);
   const [pending,setPending]=useState(null);
@@ -406,17 +555,17 @@ function BackupTab({boatCode,onRestored}){
     try{
       const tables=Object.fromEntries(await Promise.all(BACKUP_TABLES.map(async table=>
         [table,await readBackupRows(table,boatCode)])));
-      const settings=Object.fromEntries(Object.keys(localSettings)
-        .map(key=>[key,localStorage.getItem(key)]).filter(([,value])=>value!==null));
+      const exportedSettings=Object.fromEntries(Object.keys(localSettings)
+        .map(key=>[key,settings[key]]).filter(([,value])=>typeof value==='string'));
       const invoices={};
       const bucket=db.storage.from('factures');
       for(const path of backupInvoicePaths(tables.expenses,boatCode)){
-        const response=await fetch(bucket.getPublicUrl(path).data.publicUrl);
-        if(!response.ok)throw new Error('Facture indisponible');
-        invoices[path]=await encodeBackupInvoice(await response.blob());
+        const {data,error}=await bucket.download(path);
+        if(error)throw error;
+        invoices[path]=await encodeBackupInvoice(data);
       }
       const savedAt=new Date().toISOString();
-      const backup={format:'leader805',version:1,savedAt,tables,settings,invoices};
+      const backup={format:'leader805',version:1,savedAt,tables,settings:exportedSettings,invoices};
       const url=URL.createObjectURL(new Blob([JSON.stringify(backup)],{type:'application/json'}));
       const link=document.createElement('a');
       link.href=url;
@@ -482,15 +631,7 @@ function BackupTab({boatCode,onRestored}){
         }
       }
       const keys=Object.keys(localSettings).filter(key=>Object.hasOwn(pending.settings,key));
-      const previous=new Map(keys.map(key=>[key,localStorage.getItem(key)]));
-      try{
-        for(const key of keys)localStorage.removeItem(key);
-        for(const key of keys)localStorage.setItem(key,pending.settings[key]);
-      }catch(error){
-        for(const key of keys)localStorage.removeItem(key);
-        for(const [key,value] of previous)if(value!==null)localStorage.setItem(key,value);
-        throw error;
-      }
+      if(keys.length&&!await saveSettings(Object.fromEntries(keys.map(key=>[key,pending.settings[key]]))))throw new Error();
       setPending(null);
       setStatus({text:'Restauration terminée.'});
     }catch{
@@ -504,13 +645,13 @@ function BackupTab({boatCode,onRestored}){
   return(
     <div style={{padding:16}}>
       <div style={{background:'white',borderRadius:14,padding:16,display:'grid',gap:12}}>
-        <div style={{fontSize:14,color:'#52687B',lineHeight:1.5}}>Le fichier contient les sorties, dépenses, versements, notes, documents, factures PDF et réglages de cet appareil.</div>
+        <div style={{fontSize:14,color:'#52687B',lineHeight:1.5}}>Le fichier contient les sorties, dépenses, versements, notes, documents, factures PDF et réglages du carnet.</div>
         <button type="button" disabled={busy||!!pending} onClick={download} style={{...btn(),width:'100%',padding:14,fontSize:15}}>Sauvegarder les données</button>
-        <button type="button" disabled={busy} onClick={()=>picker.current.click()} style={{...btn('#E3EAF1','#0B2845'),width:'100%',padding:14,fontSize:15}}>Restaurer les données</button>
+        <button type="button" disabled={busy||!ready} onClick={()=>picker.current.click()} style={{...btn('#E3EAF1','#0B2845'),width:'100%',padding:14,fontSize:15}}>Restaurer les données</button>
         <input ref={picker} type="file" accept=".json,application/json" hidden onChange={selectBackup}/>
         {pending&&<div style={{display:'grid',gap:10,fontSize:14,lineHeight:1.5}}>
           <strong>Sauvegarde du {new Date(pending.savedAt).toLocaleDateString('fr-FR')}</strong>
-          <div>Les entrées manquantes seront récupérées et les entrées déjà présentes seront conservées. Les réglages locaux inclus dans le fichier remplaceront ceux de cet appareil.</div>
+          <div>Les entrées manquantes seront récupérées et les entrées déjà présentes seront conservées. Les réglages du fichier remplaceront les réglages partagés correspondants.</div>
           <button type="button" disabled={busy} style={btn()} onClick={restore}>Confirmer la restauration</button>
           <button type="button" disabled={busy} style={btn('#F0F0F0','#555')} onClick={()=>setPending(null)}>Annuler</button>
         </div>}
@@ -748,7 +889,7 @@ function SharedNotes({boatCode}){
   };
 
   const deleteNote=async id=>{
-    await db.from('notes').delete().eq('id',id);
+    await db.from('notes').delete().eq('id',id).eq('boat_code',boatCode);
     setNotes(p=>p.filter(n=>n.id!==id));
   };
 
@@ -923,7 +1064,7 @@ function SharedNotes({boatCode}){
   );
 }
 
-function Dashboard({trips,expenses,totalHours,totalExp,navTo,boatCode,hoursBase}){
+function Dashboard({trips,expenses,totalHours,totalExp,navTo,boatCode,hoursBase,settings}){
   const yr=new Date().getFullYear(),mo=new Date().getMonth();
   const tripsYr=trips.filter(t=>new Date(t.date).getFullYear()===yr).length;
   const season=TRIP_SEASONS.find(item=>seasonIncludesYear(item,yr))||{label:`Saison ${yr}`,startYear:yr,endYear:yr};
@@ -942,7 +1083,7 @@ function Dashboard({trips,expenses,totalHours,totalExp,navTo,boatCode,hoursBase}
   const expMo=expenses.filter(e=>new Date(e.date).getMonth()===mo).reduce((s,e)=>s+(parseFloat(e.amount)||0),0);
 
   // Alertes maintenance — même logique que BilanTab
-  const maintenance=JSON.parse(localStorage.getItem(MAINTENANCE_KEY)||'null')||DEFAULT_MAINTENANCE;
+  const maintenance=JSON.parse(settings[MAINTENANCE_KEY]||'null')||DEFAULT_MAINTENANCE;
   const overdueAlerts=maintenance.filter(m=>{
     if(m.annuel)return m.lastDate&&new Date().getFullYear()-new Date(m.lastDate).getFullYear()>=1;
     const effectiveLastH=Math.max(m.lastH||0,hoursBase);
@@ -986,7 +1127,7 @@ function Dashboard({trips,expenses,totalHours,totalExp,navTo,boatCode,hoursBase}
         </div>
         <div style={{marginTop:10,fontSize:10,opacity:.6,display:'flex',alignItems:'center',gap:6}}>
           <span style={{width:6,height:6,borderRadius:3,background:'#4CAF50',display:'inline-block'}}/>
-          Synchronisé avec Olivier & Lubin · {boatCode}
+          Carnet partagé · Géoliste 2
         </div>
       </div>
 
@@ -1575,7 +1716,7 @@ function SeasonExpenses({season,filtered,versements,upsertVersement,deleteVersem
                         <div style={{fontSize:11,color:'#888',marginTop:1}}>{new Date(exp.date).toLocaleDateString('fr-FR',{day:'numeric',month:'short'})} · {who}</div>
                         {exp.paymentMode==='acompte'&&exp.totalAmount&&<div style={{fontSize:11,marginTop:3,color:'#E65100',fontWeight:600}}>Acompte {parseFloat(exp.amount).toFixed(0)}€ / {parseFloat(exp.totalAmount).toFixed(0)}€ — Reste : {reste}€</div>}
                         {exp.paymentMode==='pourcentage'&&exp.totalAmount&&<div style={{fontSize:11,marginTop:3,color:'#E65100',fontWeight:600}}>{exp.paymentPercent}% réglé ({parseFloat(exp.amount).toFixed(0)}€) — Reste : {reste}€</div>}
-                        {exp.invoiceUrl&&<a href={exp.invoiceUrl} target="_blank" rel="noopener noreferrer" style={{fontSize:11,color:'#1565C0',display:'inline-block',marginTop:3,textDecoration:'none',fontWeight:600}}>📎 Facture →</a>}
+                        {exp.invoiceUrl&&<InvoiceLink url={exp.invoiceUrl} label="📎 Facture"/>}
                       </div>
                       <div style={{display:'flex',flexDirection:'column',alignItems:'flex-end',gap:6,flexShrink:0}}>
                         <div style={{fontSize:15,fontWeight:700}}>{parseFloat(exp.amount).toFixed(2)}€{litres!==null&&<div style={{fontSize:12,fontWeight:500,color:'#526271',textAlign:'right'}}>{formatLitres(litres)}</div>}</div>
@@ -1731,7 +1872,7 @@ function ExpenseForm({expense,onSave,onCancel,boatCode}){
               <span style={{fontSize:28}}>📄</span>
               <div style={{flex:1}}>
                 <div style={{fontSize:13,fontWeight:600,color:'#2E7D32'}}>Facture enregistrée</div>
-                <a href={f.invoiceUrl} target="_blank" rel="noopener noreferrer" style={{fontSize:12,color:'#1565C0',textDecoration:'none',fontWeight:600}}>Ouvrir la facture →</a>
+                <InvoiceLink url={f.invoiceUrl} label="Ouvrir la facture"/>
               </div>
               <label style={{cursor:'pointer'}}>
                 <input type="file" accept="application/pdf" style={{display:'none'}} onChange={e=>handlePDF(e.target.files[0])} disabled={uploadingPdf}/>
@@ -1788,53 +1929,37 @@ const DEFAULT_MAINTENANCE=[
   {id:'hivernage',  label:'Hivernage / désarmement',  icon:'❄️', intervalH:0,   lastH:null,lastDate:'', notes:'', annuel:true},
 ];
 
-function AdminTab({docs,upsertDoc,deleteDoc}){
+function AdminTab({docs,deleteDoc,settings,saveSettings}){
   const[subTab,setSubTab]=useState('docs');
   const[viewing,setViewing]=useState(null);
   const[uploading,setUploading]=useState(null);
   const[editingSpecs,setEditingSpecs]=useState(false);
-  // Photos stockées localement sur l'appareil (localStorage)
-  const[docPhotos,setDocPhotos]=useState(()=>{
-    try{return JSON.parse(localStorage.getItem(DOCPHOTOS_KEY)||'{}');}catch{return {};}
-  });
-  const[specValues,setSpecValues]=useState(()=>{
-    try{const s=localStorage.getItem(SPECS_KEY);return s?JSON.parse(s):DEFAULT_SPECS;}catch{return DEFAULT_SPECS;}
-  });
-  const[mouillages,setMouillages]=useState(()=>{
-    try{const s=localStorage.getItem(MOUILLAGES_KEY);return s?JSON.parse(s):DEFAULT_MOUILLAGES;}catch{return DEFAULT_MOUILLAGES;}
-  });
+  const docPhotos=JSON.parse(settings[DOCPHOTOS_KEY]||'{}');
+  const sharedSpecs=JSON.parse(settings[SPECS_KEY]||'null')||DEFAULT_SPECS;
+  const [specValues,setSpecValues]=useState(sharedSpecs);
+  const mouillages=JSON.parse(settings[MOUILLAGES_KEY]||'null')||DEFAULT_MOUILLAGES;
   const[mouilForm,setMouilForm]=useState(null); // null=list, {}=new, {...}=edit
   const[mouilUploading,setMouilUploading]=useState(false);
 
-  const saveMouillages=list=>{setMouillages(list);localStorage.setItem(MOUILLAGES_KEY,JSON.stringify(list));};
-  const saveSpecs=()=>{localStorage.setItem(SPECS_KEY,JSON.stringify(specValues));setEditingSpecs(false);};
-  const cancelSpecs=()=>{try{const s=localStorage.getItem(SPECS_KEY);setSpecValues(s?JSON.parse(s):DEFAULT_SPECS);}catch{setSpecValues(DEFAULT_SPECS);}setEditingSpecs(false);};
+  const saveMouillages=list=>saveSettings({[MOUILLAGES_KEY]:JSON.stringify(list)});
+  const saveSpecs=async()=>{if(await saveSettings({[SPECS_KEY]:JSON.stringify(specValues)}))setEditingSpecs(false);};
+  const cancelSpecs=()=>{setSpecValues(sharedSpecs);setEditingSpecs(false);};
 
   const handleFile=async(predoc,file,side)=>{
     if(!file)return;
     setUploading(predoc.id+side);
-    const photo=await compressImage(file);
-    const field=side==='recto'?'photo_recto':'photo_verso';
-    // Sauvegarde locale immédiate (source de vérité)
-    const updated={...docPhotos,[predoc.id]:{...(docPhotos[predoc.id]||{}),[field]:photo}};
-    setDocPhotos(updated);
-    localStorage.setItem(DOCPHOTOS_KEY,JSON.stringify(updated));
-    // Tentative sync Supabase (optionnel — nécessite les colonnes SQL)
     try{
-      const saved=docs.find(d=>d.id===predoc.id)||{};
-      await upsertDoc({id:predoc.id,name:predoc.name,icon:predoc.icon,...saved,[field]:photo});
-    }catch{}
-    setUploading(null);
+      const photo=await compressImage(file);
+      const field=side==='recto'?'photo_recto':'photo_verso';
+      const updated={...docPhotos,[predoc.id]:{...(docPhotos[predoc.id]||{}),[field]:photo}};
+      await saveSettings({[DOCPHOTOS_KEY]:JSON.stringify(updated)});
+    }finally{setUploading(null);}
   };
 
-  const handleDeleteDoc=(id)=>{
-    // Supprime photos locales
+  const handleDeleteDoc=async id=>{
     const updated={...docPhotos};
     delete updated[id];
-    setDocPhotos(updated);
-    localStorage.setItem(DOCPHOTOS_KEY,JSON.stringify(updated));
-    // Supprime dans Supabase
-    deleteDoc(id);
+    if(await saveSettings({[DOCPHOTOS_KEY]:JSON.stringify(updated)}))deleteDoc(id);
   };
 
   const handleMouilPhoto=async(file)=>{
@@ -1845,14 +1970,12 @@ function AdminTab({docs,upsertDoc,deleteDoc}){
     setMouilUploading(false);
   };
 
-  const saveMouil=()=>{
+  const saveMouil=async()=>{
     if(!mouilForm.name?.trim())return;
-    if(mouilForm.id&&mouillages.find(m=>m.id===mouilForm.id)){
-      saveMouillages(mouillages.map(m=>m.id===mouilForm.id?mouilForm:m));
-    }else{
-      saveMouillages([...mouillages,{...mouilForm,id:'m'+Date.now()}]);
-    }
-    setMouilForm(null);
+    const list=mouilForm.id&&mouillages.some(m=>m.id===mouilForm.id)
+      ?mouillages.map(m=>m.id===mouilForm.id?mouilForm:m)
+      :[...mouillages,{...mouilForm,id:'m'+Date.now()}];
+    if(await saveMouillages(list))setMouilForm(null);
   };
 
   const SubBtn=({id,label})=>(
@@ -1999,7 +2122,7 @@ function AdminTab({docs,upsertDoc,deleteDoc}){
               <button onClick={saveSpecs} style={{padding:'6px 12px',borderRadius:8,background:'#0B2845',border:'none',cursor:'pointer',fontSize:12,fontWeight:600,color:'white',fontFamily:'inherit'}}>✓ Enregistrer</button>
             </div>
           ):(
-            <button onClick={()=>setEditingSpecs(true)} style={{padding:'6px 12px',borderRadius:8,background:'#EBF0FF',border:'none',cursor:'pointer',fontSize:12,fontWeight:600,color:'#1A3A8F',fontFamily:'inherit'}}>✏️ Modifier</button>
+            <button onClick={()=>{setSpecValues(sharedSpecs);setEditingSpecs(true);}} style={{padding:'6px 12px',borderRadius:8,background:'#EBF0FF',border:'none',cursor:'pointer',fontSize:12,fontWeight:600,color:'#1A3A8F',fontFamily:'inherit'}}>✏️ Modifier</button>
           )}
         </div>
         <div style={{background:'white',borderRadius:12,border:'1px solid #E8E8E8',overflow:'hidden',marginBottom:editingSpecs?12:0}}>
@@ -2097,34 +2220,22 @@ function EmergencyTab(){
 
 // ── Shared ─────────────────────────────────────────────────────────────────────
 // ── Bilan ─────────────────────────────────────────────────────────────────────
-function BilanTab({trips,expenses,totalHours}){
+function BilanTab({trips,expenses,totalHours,settings,saveSettings,canEdit}){
   const[sub,setSub]=useState('bilan');
-  const[maintenance,setMaintenance]=useState(()=>{
-    try{return JSON.parse(localStorage.getItem(MAINTENANCE_KEY))||DEFAULT_MAINTENANCE;}
-    catch{return DEFAULT_MAINTENANCE;}
-  });
-  const[hoursBase,setHoursBase]=useState(()=>parseFloat(localStorage.getItem(HOURS_BASE_KEY)??DEFAULT_HOURS_BASE));
+  const maintenance=JSON.parse(settings[MAINTENANCE_KEY]||'null')||DEFAULT_MAINTENANCE;
+  const hoursBase=parseFloat(settings[HOURS_BASE_KEY]??DEFAULT_HOURS_BASE);
   const[editingBase,setEditingBase]=useState(false);
   const[baseInput,setBaseInput]=useState(hoursBase.toString());
   const[editing,setEditing]=useState(null);
   const[openSeason,setOpenSeason]=useState(null);
   const[showMaintenance,setShowMaintenance]=useState(false);
 
-  const saveMaintenance=list=>{setMaintenance(list);localStorage.setItem(MAINTENANCE_KEY,JSON.stringify(list));};
-  const saveBase=()=>{
-    const v=parseFloat(baseInput)||0;
-    setHoursBase(v);
-    localStorage.setItem(HOURS_BASE_KEY,v.toString());
-    // Recalibrer les postes jamais renseignés (lastH=0) sur le nouvel horomètre de base
-    // → prochain entretien = hoursBase + intervalle (pas de retard fictif)
-    const recalibrated=maintenance.map(m=>{
-      if((m.lastH||0)===0&&!m.lastDate){
-        return{...m,lastH:v};
-      }
-      return m;
-    });
-    saveMaintenance(recalibrated);
-    setEditingBase(false);
+  const saveMaintenance=list=>saveSettings({[MAINTENANCE_KEY]:JSON.stringify(list)});
+  const saveBase=async()=>{
+    const v=parseFloat(baseInput);
+    if(!Number.isFinite(v)||v<0)return;
+    const recalibrated=maintenance.map(m=>(m.lastH||0)===0&&!m.lastDate?{...m,lastH:v}:m);
+    if(await saveSettings({[HOURS_BASE_KEY]:String(v),[MAINTENANCE_KEY]:JSON.stringify(recalibrated)}))setEditingBase(false);
   };
   const markDone=id=>{
     const today=new Date().toISOString().slice(0,10);
@@ -2231,7 +2342,8 @@ function BilanTab({trips,expenses,totalHours}){
       <button type="button" aria-expanded={showMaintenance} onClick={()=>setShowMaintenance(open=>!open)}
         style={{...btn(),marginBottom:12,fontSize:12}}>🔔 Entretien{overdueCount+warnCount>0?` (${overdueCount+warnCount})`:''}</button>
 
-      {showMaintenance&&<>
+      {showMaintenance&&!canEdit&&<p>Le suivi sera disponible après le transfert depuis l’iPhone de Stéphane.</p>}
+      {showMaintenance&&canEdit&&<>
         <div style={{background:'#0B2845',borderRadius:12,padding:'12px 14px',marginBottom:14,color:'white',display:'flex',justifyContent:'space-between',alignItems:'center'}}>
           <div>
             <div style={{fontSize:10,opacity:.7,letterSpacing:'.1em',marginBottom:2}}>HOROMÈTRE TOTAL</div>
