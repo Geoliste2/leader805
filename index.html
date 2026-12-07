@@ -220,6 +220,43 @@ function App(){
   return <BoatApp key={userId} boatCode={membership.boat_code} isOwner={membership.is_owner}/>;
 }
 
+function OnlineMembers(){
+  const [names,setNames]=useState(null);
+  useEffect(()=>{
+    let active=true;
+    let pending=false;
+    const refresh=async()=>{
+      if(pending||document.hidden||!navigator.onLine)return;
+      pending=true;
+      try{
+        const {data,error}=await db.rpc('leader805_online_members');
+        if(active)setNames(error?null:data?.map(member=>member.display_name)??[]);
+      }catch{
+        if(active)setNames(null);
+      }finally{pending=false;}
+    };
+    const reset=()=>{setNames(null);refresh();};
+    const timer=setInterval(refresh,20000);
+    window.addEventListener('online',refresh);
+    window.addEventListener('offline',reset);
+    document.addEventListener('visibilitychange',reset);
+    refresh();
+    return()=>{
+      active=false;
+      clearInterval(timer);
+      window.removeEventListener('online',refresh);
+      window.removeEventListener('offline',reset);
+      document.removeEventListener('visibilitychange',reset);
+    };
+  },[]);
+
+  return <footer role="status" style={{padding:'14px 16px 8px',textAlign:'center',color:'#536477',fontSize:11,lineHeight:1.5,overflowWrap:'anywhere'}}>
+    {names?.length>0
+      ? <><span aria-hidden="true" style={{color:'#23844A'}}>● </span>En ligne · {names.join(', ')}</>
+      : names===null?'Présence indisponible':'Personne en ligne'}
+  </footer>;
+}
+
 function BoatApp({boatCode,isOwner}){
   const[tab,setTab]=useState(0);
   const[trips,setTrips]=useState([]);
@@ -408,6 +445,7 @@ function BoatApp({boatCode,isOwner}){
             </>}
           </>
         )}
+        <OnlineMembers/>
       </div>
 
       {/* Bottom nav */}
