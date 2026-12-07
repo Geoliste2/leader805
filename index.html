@@ -53,8 +53,8 @@ const CODE_KEY='leader805_code';
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2);
 
 const TRIP_SEASONS=[
-  {label:'Saison 2027 / 2028',startYear:2027,endYear:2027,showWhenEmpty:true},
-  {label:'Saison 2025 / 2026',startYear:2025,endYear:2026},
+  {label:'Saison 2027',startYear:2027,endYear:2027,showWhenEmpty:true},
+  {label:'Saison 2026',startYear:2025,endYear:2026},
 ];
 const tripYear=trip=>new Date(trip.date || '').getUTCFullYear();
 const seasonIncludesYear=(season,year)=>season.startYear<=year&&year<=season.endYear;
